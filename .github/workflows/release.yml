@@ -20,6 +20,8 @@ env:
 
 jobs:
   build:
+    # 测试版预发布（v*-test）由本地构建后手动上传，不触发 CI 构建与覆盖
+    if: ${{ !endsWith(github.ref_name, '-test') }}
     runs-on: windows-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
