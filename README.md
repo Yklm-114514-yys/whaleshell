@@ -1,4 +1,3 @@
-[README.md](https://github.com/user-attachments/files/36585565/README.md)
 # WhaleShell（鲸壳）
 
 极简的单窗口网页容器：WinForms + WebView2，把一个网页装进一个干净的窗口里。没有标签页、没有地址栏、不能自己输网址，关掉再开还是同一个页面，登录状态留在本地。
