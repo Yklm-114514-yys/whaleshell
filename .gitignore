@@ -5,3 +5,5 @@ data/
 *.user
 *.suo
 out/
+build/
+artifacts/

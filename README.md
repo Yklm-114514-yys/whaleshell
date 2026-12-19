@@ -44,6 +44,30 @@ dotnet publish WhaleShell.csproj -c Release -r win-x64 --self-contained true \
 
 自带 WebView2 的版本在上面的输出旁边放入固定版运行时目录 `WebView2Runtime`（内含 `msedgewebview2.exe`）即可。
 
+## 一键构建与签名
+
+四个版本可以一条命令全部产出：
+
+```powershell
+pwsh ./tools/build.ps1 -Version 1.0.0 -Runtime "C:\path\to\WebView2Runtime"
+```
+
+`-Runtime` 接受运行时目录（含 `msedgewebview2.exe`）、它的上级目录，或打包好的 zip；省略时从 `-RuntimeUrl` 或环境变量 `WEBVIEW2_RUNTIME_URL` 下载。产物落在 `artifacts/`，并打印 SHA-256。
+
+`tools/bootstrap/` 是自解压引导程序源码，本地与 CI 共用。
+
+推送 `v*` 标签会触发 `.github/workflows/release.yml`：构建四个产物 → 提交 SignPath 签名（已配置时）→ 创建或更新 Release。签名需要在仓库里配置：
+
+| 名称 | 类型 | 内容 |
+|---|---|---|
+| `SIGNPATH_API_TOKEN` | secret | SignPath 生成的 API Token |
+| `SIGNPATH_ORGANIZATION_ID` | variable | 组织 ID |
+| `SIGNPATH_PROJECT_SLUG` | variable | 项目 slug |
+| `SIGNPATH_SIGNING_POLICY_SLUG` | variable | 签名策略 slug |
+| `WEBVIEW2_RUNTIME_URL` | variable（可选） | 运行时 zip 地址，默认取 v1.0.0 的 webview 包 |
+
+Artifact Configuration 的参考模板在 `signpath/artifact-configuration.xml`。
+
 ## 数据位置
 
 默认：exe 同目录的 `data` 文件夹。目录不可写时回退到 `%LOCALAPPDATA%\WhaleShell\data`。

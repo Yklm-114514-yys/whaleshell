@@ -1,0 +1,114 @@
+name: release
+
+# 推送 v* 标签时构建、签名（已配置时）、发布；手动触发只构建不发布。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（不含 v 前缀）"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  # WebView2 固定版运行时来源，默认取 v1.0.0 的 webview 包，可用仓库变量覆盖
+  WEBVIEW2_RUNTIME_URL: ${{ vars.WEBVIEW2_RUNTIME_URL || 'https://github.com/Yklm-114514-yys/whaleshell/releases/download/v1.0.0/WhaleShell-1.0.0-webview.zip' }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: 计算版本号
+        id: ver
+        shell: pwsh
+        run: |
+          $v = "${{ github.event.inputs.version }}"
+          if (-not $v) { $v = "${{ github.ref_name }}".TrimStart("v") }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: 构建四个产物
+        shell: pwsh
+        run: ./tools/build.ps1 -Version "${{ steps.ver.outputs.version }}" -OutDir artifacts
+
+      # SignPath 要求产物先作为 workflow artifact 上传到 GitHub 才能提交签名
+      - name: 上传未签名产物
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: WhaleShell-${{ steps.ver.outputs.version }}-unsigned
+          path: artifacts/*.exe
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    runs-on: windows-latest
+    env:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+    steps:
+      - name: 提交签名请求
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ env.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: 未配置签名时跳过
+        if: env.SIGNPATH_API_TOKEN == ''
+        shell: pwsh
+        run: Write-Warning "未配置 SIGNPATH_API_TOKEN，本次产物未签名。"
+
+      - name: 上传已签名产物
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: WhaleShell-${{ needs.build.outputs.version }}-signed
+          path: signed
+          if-no-files-found: error
+
+  publish:
+    needs: [build, sign]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSION: ${{ needs.build.outputs.version }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: 取回已签名产物
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: WhaleShell-${{ needs.build.outputs.version }}-signed
+          path: dist
+
+      - name: 没有签名产物时取回未签名产物
+        shell: bash
+        run: |
+          if ! ls dist/*.exe >/dev/null 2>&1; then
+            gh run download "$GITHUB_RUN_ID" -n "WhaleShell-$VERSION-unsigned" -D dist
+          fi
+
+      - name: 创建或更新 Release
+        shell: bash
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --title "WhaleShell $VERSION（鲸壳）" --generate-notes
+          gh release upload "$TAG" dist/*.exe --clobber

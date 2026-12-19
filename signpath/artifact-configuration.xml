@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath 项目 Artifact Configuration 参考模板。
+
+  CI 上传的是一个 ZIP 工件（actions/upload-artifact 的默认行为），
+  里面是四个 exe，所以根元素用 <zip-file>。
+  权威版本以 SignPath 网页端「上传样本自动生成」的结果为准：
+  项目 → Artifact Configurations → Add → Upload an artifact sample。
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file-set>
+      <include path="WhaleShell-*.exe" max-matches="unbounded" />
+      <for-each>
+        <authenticode-sign />
+      </for-each>
+    </pe-file-set>
+  </zip-file>
+</artifact-configuration>
