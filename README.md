@@ -1,2 +1,60 @@
-# whaleshell
-WhaleShell（鲸壳）— 极简的单窗口网页容器：WinForms + WebView2，启动快、无标签页、无地址栏，登录状态本地保存，外链自动交给系统浏览器。
+[README.md](https://github.com/user-attachments/files/36585565/README.md)
+# WhaleShell（鲸壳）
+
+极简的单窗口网页容器：WinForms + WebView2，把一个网页装进一个干净的窗口里。没有标签页、没有地址栏、不能自己输网址，关掉再开还是同一个页面，登录状态留在本地。
+
+## 特点
+
+- **启动快**：原生 WinForms 外壳，exe 约 1.3 MB，窗口 0.5 秒内出现
+- **单窗口单页面**：无标签页、无地址栏、无菜单、无右键菜单、无开发者工具
+- **登录持久**：cookie、localStorage 保存在 exe 同目录的 `data` 文件夹，关闭重开仍是登录状态
+- **外链转交**：只有 `deepseek.com` 及其子域在窗口内打开，其余链接交给系统默认浏览器
+- **首次启动声明**：第一次运行显示《免责声明与法律条款》，同意后才创建 `data`；拒绝则程序不运行、不写任何文件，下次仍会提示
+- **断网兜底**：加载失败时显示提示与「重试」按钮，不白屏
+- **窗口最大化**：启动即最大化
+
+## 版本
+
+| 版本 | 自带 .NET | 自带 WebView2 | 体积 | 适用 |
+|---|---|---|---|---|
+| 轻量版 | 否 | 否 | ~1.3 MB | 系统已有 .NET 11 桌面运行时 + WebView2 运行时 |
+| 自带 NET | 是 | 否 | ~53 MB | 系统缺 .NET |
+| 自带 WebView2 | 否 | 是 | ~815 MB | 系统缺 WebView2 运行时 |
+| 全自带 | 是 | 是 | ~866 MB | 两个依赖都没有，拷到任意 Win10/11 x64 即可运行 |
+
+自带 WebView2 的两个版本需要把 `WebView2Runtime` 文件夹与 exe 放在同一目录，不要拆开或改名。
+
+## 环境要求
+
+Windows 10 / 11 x64。轻量版需要 .NET 11 桌面运行时与 Microsoft Edge WebView2 运行时（主流系统均已自带）。缺少 WebView2 运行时时会提示下载地址并正常退出。
+
+## 构建
+
+```bash
+# 轻量版（框架依赖单文件）
+dotnet publish WhaleShell.csproj -c Release -r win-x64 --self-contained false \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o out
+
+# 自带 NET（自包含单文件）
+dotnet publish WhaleShell.csproj -c Release -r win-x64 --self-contained true \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+  -p:EnableCompressionInSingleFile=true -o out
+```
+
+自带 WebView2 的版本在上面的输出旁边放入固定版运行时目录 `WebView2Runtime`（内含 `msedgewebview2.exe`）即可。
+
+## 数据位置
+
+默认：exe 同目录的 `data` 文件夹。目录不可写时回退到 `%LOCALAPPDATA%\WhaleShell\data`。
+
+`data` 内含登录会话凭据，请勿分享或上传；共用设备用完请删除该文件夹并退出账号。删除 `data` 等于清除登录状态，下次启动会重新显示声明。
+
+## 声明
+
+本项目是第三方网页窗口容器，与目标网页服务提供方无任何关联，不隶属于其官方。程序不修改、不注入、不拦截网页内容，不收集、不上传任何用户数据。请遵守目标网站的服务条款，不得批量账号共享、自动化抓取、逆向或绕过安全验证。
+
+自带 WebView2 运行时的版权归 Microsoft 所有，按其再分发许可使用。
+
+## 许可
+
+MIT
