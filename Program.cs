@@ -269,6 +269,47 @@ internal sealed class ConsentForm : Form
     }
 }
 
+// 登录认证弹窗：与主窗口共用同一个 CoreWebView2 环境，Cookie、localStorage 自然共享
+internal sealed class AuthWindow : Form
+{
+    private readonly WebView2 webView = new() { Dock = DockStyle.Fill };
+
+    public AuthWindow()
+    {
+        Text = "登录";
+        Icon = AppIcon.Load();
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
+        MinimizeBox = false;
+        Width = 560;
+        Height = 780;
+        Font = new Font("Microsoft YaHei UI", 9F);
+        Controls.Add(webView);
+    }
+
+    public async Task<CoreWebView2> InitAsync(CoreWebView2Environment environment)
+    {
+        await webView.EnsureCoreWebView2Async(environment);
+        var core = webView.CoreWebView2 ?? throw new InvalidOperationException("WebView2 初始化失败。");
+        core.Settings.AreDefaultContextMenusEnabled = false;
+        core.Settings.AreDevToolsEnabled = false;
+        core.Settings.IsStatusBarEnabled = false;
+
+        // 认证页调用 window.close() 时（登录完成或用户取消），关掉弹窗
+        core.WindowCloseRequested += (_, _) => Close();
+
+        // 弹窗里再弹窗的流程，一律在当前弹窗内跳转
+        core.NewWindowRequested += (_, e) =>
+        {
+            e.Handled = true;
+            if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var target) && target.Scheme is "http" or "https")
+                core.Navigate(e.Uri);
+        };
+
+        return core;
+    }
+}
+
 internal sealed class MainForm : Form
 {
     private const string HomeUrl = "https://chat.deepseek.com";
@@ -367,6 +408,28 @@ internal sealed class MainForm : Form
         uri.Host.Equals("deepseek.com", StringComparison.OrdinalIgnoreCase) ||
         uri.Host.EndsWith(".deepseek.com", StringComparison.OrdinalIgnoreCase);
 
+    // 第三方登录认证页：留在内部弹窗完成，和主窗口共享同一份 Cookie
+    private static readonly string[] AuthHosts =
+    {
+        "appleid.apple.com", "idmsa.apple.com",
+        "accounts.google.com",
+        "login.microsoftonline.com", "login.live.com",
+        "github.com",
+        "open.weixin.qq.com", "open.weibo.com", "graph.qq.com"
+    };
+
+    private static bool IsAuthHost(Uri uri)
+    {
+        if (IsInternalHost(uri)) return true;
+        foreach (var host in AuthHosts)
+        {
+            if (uri.Host.Equals(host, StringComparison.OrdinalIgnoreCase) ||
+                uri.Host.EndsWith("." + host, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
     private async Task InitAsync()
     {
         var env = await CoreWebView2Environment.CreateAsync(Program.BundledRuntimeFolder(), AppPaths.ResolveDataDir());
@@ -398,12 +461,37 @@ internal sealed class MainForm : Form
             }
         };
 
-        // 不允许弹出新窗口：站内链接在当前窗口跳转，站外链接交给系统默认浏览器
-        core.NewWindowRequested += (_, e) =>
+        // 站内链接在当前窗口跳转；登录认证弹窗在内部窗口完成并共享会话；其余站外交给系统默认浏览器
+        core.NewWindowRequested += async (_, e) =>
         {
-            e.Handled = true;
-            if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)) return;
+            if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri))
+            {
+                e.Handled = true;
+                return;
+            }
 
+            if (uri.Scheme is "http" or "https" && IsAuthHost(uri))
+            {
+                var deferral = e.GetDeferral();
+                var popup = new AuthWindow();
+                popup.Show(this);
+                try
+                {
+                    e.NewWindow = await popup.InitAsync(env);
+                }
+                catch
+                {
+                    popup.Close();
+                }
+                finally
+                {
+                    e.Handled = true;
+                    deferral.Complete();
+                }
+                return;
+            }
+
+            e.Handled = true;
             if (uri.Scheme is "http" or "https" && IsInternalHost(uri))
                 core.Navigate(e.Uri);
             else if (uri.Scheme is "http" or "https" or "mailto" or "tel")
