@@ -56,6 +56,8 @@ dotnet publish WhaleShell.csproj -c Release -r win-x64 --self-contained true \
 
 自带 WebView2 运行时的版权归 Microsoft 所有，按其再分发许可使用。
 
+本软件在未来可能会小幅度更新。
+
 ## 许可
 
 MIT
