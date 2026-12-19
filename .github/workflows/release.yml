@@ -92,6 +92,9 @@ jobs:
       VERSION: ${{ needs.build.outputs.version }}
       TAG: ${{ github.ref_name }}
     steps:
+      # gh run download 需要在 git 仓库目录中运行
+      - uses: actions/checkout@v4
+
       - name: 取回已签名产物
         uses: actions/download-artifact@v4
         continue-on-error: true

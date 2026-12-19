@@ -9,8 +9,6 @@ namespace WhaleShell;
 internal static class Program
 {
     private const string AppName = "WhaleShell";
-    internal const string RuntimeUrl = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
-    internal const string ReleaseUrl = "https://github.com/Yklm-114514-yys/whaleshell/releases/latest";
 
     [STAThread]
     private static void Main()
@@ -21,17 +19,9 @@ internal static class Program
 
         var browserFolder = BundledRuntimeFolder();
 
-        // WebView2 运行时缺失时给可读提示，并给出两条下载路径
-        try
-        {
-            CoreWebView2Environment.GetAvailableBrowserVersionString(browserFolder);
-        }
-        catch (Exception)
-        {
-            using var missing = new MissingRuntimeForm();
-            missing.ShowDialog();
+        // WebView2 运行时缺失时自动下载官方安装器并静默安装，装完仍缺或失败时给重试与手动下载入口
+        if (!DependencySetup.WebView2Available(browserFolder) && !DependencySetup.EnsureWebView2(browserFolder))
             return;
-        }
 
         // 首次启动：未同意过条款就弹免责声明；拒绝则退出，不建 data、不写标记，下次仍会弹出
         if (!AppPaths.MarkerExists())
@@ -48,94 +38,31 @@ internal static class Program
 
     public static string? BundledRuntimeFolder()
     {
-        var dir = Path.Combine(AppContext.BaseDirectory, "WebView2Runtime");
+        var dir = Path.Combine(AppPaths.BaseDir, "WebView2Runtime");
         return File.Exists(Path.Combine(dir, "msedgewebview2.exe")) ? dir : null;
-    }
-}
-
-internal sealed class MissingRuntimeForm : Form
-{
-    public MissingRuntimeForm()
-    {
-        Text = "WhaleShell";
-        Icon = AppIcon.Load();
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(660, 330);
-        Font = new Font("Microsoft YaHei UI", 9F);
-
-        var title = new Label
-        {
-            Text = "缺少运行环境：Microsoft Edge WebView2 运行时",
-            Font = new Font("Microsoft YaHei UI", 12F, FontStyle.Bold),
-            AutoSize = true,
-            Location = new Point(24, 22)
-        };
-
-        var body = new Label
-        {
-            Text = "程序依靠该运行时显示网页。可以选择下面任一方式继续：",
-            AutoSize = true,
-            Location = new Point(24, 62)
-        };
-
-        var official = new LinkLabel
-        {
-            Text = "① 安装官方 WebView2 运行时（装好后重新打开本程序）",
-            AutoSize = true,
-            Location = new Point(40, 100)
-        };
-        official.LinkClicked += (_, _) => Open(Program.RuntimeUrl);
-
-        var bundled = new LinkLabel
-        {
-            Text = "② 下载自带运行时的 WhaleShell 完整包（免安装，解压即用）",
-            AutoSize = true,
-            Location = new Point(40, 136)
-        };
-        bundled.LinkClicked += (_, _) => Open(Program.ReleaseUrl);
-
-        var hint = new Label
-        {
-            Text = "页面中文件名含 webview 或 allinone 的就是自带运行时的版本。",
-            ForeColor = SystemColors.GrayText,
-            AutoSize = true,
-            Location = new Point(40, 176)
-        };
-
-        var close = new Button
-        {
-            Text = "关闭",
-            Size = new Size(110, 34),
-            Location = new Point(ClientSize.Width - 134, ClientSize.Height - 56)
-        };
-        close.Click += (_, _) => Close();
-
-        Controls.AddRange(new Control[] { title, body, official, bundled, hint, close });
-        AcceptButton = close;
-        CancelButton = close;
-    }
-
-    private static void Open(string url)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-        }
-        catch
-        {
-        }
     }
 }
 
 internal static class AppPaths
 {
-    private static readonly string ExeData = Path.Combine(AppContext.BaseDirectory, "data");
+    // 由原生引导设定的基目录优先：托管 exe 释放到 LocalAppData 时，data 仍落在原生 exe 同级
+    public static string BaseDir { get; } = ResolveBaseDir();
+
+    private static string ExeData => Path.Combine(BaseDir, "data");
 
     private static string FallbackData => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WhaleShell", "data");
+
+    private static string ResolveBaseDir()
+    {
+        var overridden = Environment.GetEnvironmentVariable("WHALESHELL_BASE_DIR");
+        if (!string.IsNullOrWhiteSpace(overridden))
+        {
+            try { return Path.GetFullPath(overridden); }
+            catch (Exception) { }
+        }
+        return AppContext.BaseDirectory;
+    }
 
     public static bool MarkerExists() =>
         File.Exists(Path.Combine(ExeData, "agreement_accepted")) ||

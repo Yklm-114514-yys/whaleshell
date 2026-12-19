@@ -66,6 +66,96 @@ function Build-Setup([string]$payload, [string]$outSub, [bool]$selfContained) {
     return (Join-Path $out "WhaleShellSetup.exe")
 }
 
+function Find-VcVars {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (-not (Test-Path $vswhere)) { throw "未找到 vswhere.exe，无法定位 Visual Studio 的 MSVC 工具链。" }
+    $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if (-not $install) { throw "未找到带 C++ 工具链的 Visual Studio（需要 MSVC 与 Windows SDK）。" }
+    $vcvars = Join-Path $install "VC\Auxiliary\Build\vcvars64.bat"
+    if (-not (Test-Path $vcvars)) { throw "找不到 vcvars64.bat：$vcvars" }
+    return $vcvars
+}
+
+# 原生引导：静态链接 CRT（/MT），不依赖 VC++ 运行库；缺 .NET 时自动下载安装，然后释放并启动内嵌的托管鲸壳
+function Build-LightStub([string]$appExe, [string]$version, [string]$outExe) {
+    $vcvars = Find-VcVars
+    $stubWork = Join-Path ([IO.Path]::GetTempPath()) ("whaleshell-stub-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force $stubWork | Out-Null
+    try {
+        Copy-Item (Join-Path $PSScriptRoot "stub\*") $stubWork -Force
+        Copy-Item (Join-Path $repo "icon.ico") (Join-Path $stubWork "icon.ico") -Force
+        Copy-Item $appExe (Join-Path $stubWork "app_embed.exe") -Force
+
+        $parts = @($version.Split(".") | ForEach-Object { [int]$_ })
+        while ($parts.Count -lt 4) { $parts += 0 }
+        $v4 = ($parts[0..3] -join ",")
+        Set-Content -Path (Join-Path $stubWork "version.h") -Value "#define APP_VERSION L`"$version`"" -Encoding Ascii
+        $rc = @"
+1 ICON "icon.ico"
+102 RCDATA "app_embed.exe"
+1 24 "stub.manifest"
+1 VERSIONINFO
+FILEVERSION $v4
+PRODUCTVERSION $v4
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404b0"
+    BEGIN
+      VALUE "CompanyName", "WhaleShell"
+      VALUE "FileDescription", "WhaleShell Launcher"
+      VALUE "FileVersion", "$version"
+      VALUE "InternalName", "WhaleShell"
+      VALUE "OriginalFilename", "WhaleShell.exe"
+      VALUE "ProductName", "WhaleShell"
+      VALUE "ProductVersion", "$version"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x804, 1200
+  END
+END
+"@
+        Set-Content -Path (Join-Path $stubWork "stub.rc") -Value $rc -Encoding Ascii
+        $bat = @"
+@echo off
+cd /d "%~dp0"
+call "$vcvars" >nul
+if errorlevel 1 exit /b 1
+rc.exe /nologo /fo stub.res stub.rc
+if errorlevel 1 exit /b 2
+cl.exe /nologo /utf-8 /O2 /MT /std:c++17 /DUNICODE /D_UNICODE /EHsc /W3 stub.cpp core.cpp /Fe:WhaleShellStub.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO stub.res winhttp.lib wintrust.lib crypt32.lib bcrypt.lib comctl32.lib shell32.lib ole32.lib advapi32.lib user32.lib gdi32.lib
+if errorlevel 1 exit /b 3
+dumpbin.exe /nologo /dependents WhaleShellStub.exe > dependents.txt
+exit /b 0
+"@
+        Set-Content -Path (Join-Path $stubWork "build.bat") -Value $bat -Encoding Ascii
+        Push-Location $stubWork
+        try {
+            & cmd.exe /c build.bat *> build.log
+            $code = $LASTEXITCODE
+        }
+        finally { Pop-Location }
+        $log = if (Test-Path (Join-Path $stubWork "build.log")) { Get-Content (Join-Path $stubWork "build.log") -Raw } else { "" }
+        if ($code -ne 0) { throw "原生引导编译失败（退出码 $code）：`n$log" }
+        $stubExe = Join-Path $stubWork "WhaleShellStub.exe"
+        if (-not (Test-Path $stubExe)) { throw "原生引导未产出：`n$log" }
+        $depsFile = Join-Path $stubWork "dependents.txt"
+        if (Test-Path $depsFile) {
+            $deps = Get-Content $depsFile -Raw
+            if ($deps -match "(?i)VCRUNTIME|MSVCP|ucrtbase") { throw "原生引导仍然依赖 VC++ 运行库：`n$deps" }
+        }
+        New-Item -ItemType Directory -Force (Split-Path $outExe) | Out-Null
+        Copy-Item -Force $stubExe $outExe
+    }
+    finally {
+        Remove-Item -Recurse -Force $stubWork -ErrorAction SilentlyContinue
+    }
+}
+
 $sevenZip = Find-SevenZip
 New-Item -ItemType Directory -Force $OutDir, $work | Out-Null
 
@@ -82,6 +172,10 @@ Assert-Exit "自带 NET 版构建"
 
 $lightExe = Join-Path $work "light\WhaleShell.exe"
 $fullExe = Join-Path $work "full\WhaleShell.exe"
+
+Write-Host "== 构建轻量版原生引导"
+$lightStubExe = Join-Path $work "light-stub\WhaleShell.exe"
+Build-LightStub $lightExe $Version $lightStubExe
 
 Write-Host "== 准备 WebView2 固定版运行时"
 $expanded = Join-Path $work "runtime-expanded"
@@ -131,7 +225,7 @@ $setupWebView = Build-Setup $zipWebView "setup-webview" $false
 $setupAllInOne = Build-Setup $zipAllInOne "setup-allinone" $true
 
 $outputs = @{
-    "WhaleShell-$Version-light.exe"         = $lightExe
+    "WhaleShell-$Version-light.exe"         = $lightStubExe
     "WhaleShell-$Version-selfcontained.exe" = $fullExe
     "WhaleShell-$Version-webview.exe"       = $setupWebView
     "WhaleShell-$Version-allinone.exe"      = $setupAllInOne

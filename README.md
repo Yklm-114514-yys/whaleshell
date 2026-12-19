@@ -4,11 +4,12 @@
 
 ## 特点
 
-- **启动快**：原生 WinForms 外壳，exe 约 1.7 MB，窗口 0.5 秒内出现
+- **启动快**：原生 WinForms 外壳，轻量版 exe 约 2.1 MB，窗口 0.5 秒内出现
 - **单窗口单页面**：无标签页、无地址栏、无菜单、无右键菜单、无开发者工具
 - **登录持久**：cookie、localStorage 保存在 exe 同目录的 `data` 文件夹，关闭重开仍是登录状态
 - **外链转交**：只有 `deepseek.com` 及其子域在窗口内打开，其余链接交给系统默认浏览器
 - **第三方登录**：Apple、Google、Microsoft、GitHub、微信、微博、QQ 的登录页在程序内部弹窗完成，与主窗口共享同一份 Cookie
+- **缺依赖自动安装**：轻量版缺 .NET 11 桌面运行时或 WebView2、自带 NET 版缺 WebView2 时，程序用内置多线程下载器（进度、超时重试、SHA512 与数字签名校验）下载微软官方安装包并静默安装；装完仍缺或失败会提示重试或给出手动下载地址
 - **首次启动声明**：第一次运行显示《免责声明与法律条款》，同意后才创建 `data`；拒绝则程序不运行、不写任何文件，下次仍会提示
 - **断网兜底**：加载失败时显示提示与「重试」按钮，不白屏
 - **窗口最大化**：启动即最大化
@@ -17,9 +18,9 @@
 
 | 版本 | 自带 .NET | 自带 WebView2 | 发布形式 | 解压后 | 适用 |
 |---|---|---|---|---|---|
-| 轻量版 | 否 | 否 | 单文件 exe，1.7 MB | — | 系统已有 .NET 11 桌面运行时 + WebView2 运行时 |
-| 自带 NET | 是 | 否 | 单文件 exe，56 MB | — | 系统缺 .NET |
-| 自带 WebView2 | 否 | 是 | 自解压 exe，约 398 MB | 815 MB | 系统缺 WebView2 运行时 |
+| 轻量版 | 否 | 否 | 单文件 exe，约 2.1 MB（原生引导 + 内嵌托管本体） | — | 缺 .NET 或 WebView2 时自动下载安装 |
+| 自带 NET | 是 | 否 | 单文件 exe，56 MB | — | 系统缺 .NET；缺 WebView2 时自动下载安装 |
+| 自带 WebView2 | 否 | 是 | 自解压 exe，约 398 MB | 815 MB | 系统已有 .NET 11、缺 WebView2 运行时 |
 | 全自带 | 是 | 是 | 自解压 exe，约 497 MB | 867 MB | 两个依赖都没有 |
 
 自带 WebView2 的两个版本是自解压程序：双击后显示「正在解压运行环境…」进度条，把 `WhaleShell.exe` 与 `WebView2Runtime\` 解压到 exe 所在目录，完成后自动启动本体，引导程序自身删除。
@@ -28,7 +29,11 @@
 
 ## 环境要求
 
-Windows 10 / 11 x64。轻量版需要 .NET 11 桌面运行时与 Microsoft Edge WebView2 运行时（主流系统均已自带）。缺少 WebView2 运行时时会弹窗给出两个链接：官方运行时下载页，以及自带运行时的 WhaleShell 版本。
+Windows 10 / 11 x64。
+
+- 轻量版缺少 .NET 11 桌面运行时或 Microsoft Edge WebView2 运行时、自带 NET 版缺少 WebView2 运行时，会自动弹出安装窗口：多线程下载微软官方安装包，校验 SHA512 与 Microsoft 数字签名后静默安装（需要管理员权限，弹出「用户账户控制」时请点「是」）。安装完成后重新检测，仍缺失或失败会提示重新安装或给出手动下载地址。
+- 自带 WebView2 版的自解压引导程序需要系统已有 .NET 11 桌面运行时。
+- 全自带版无额外依赖。
 
 ## 构建
 
@@ -45,6 +50,8 @@ dotnet publish WhaleShell.csproj -c Release -r win-x64 --self-contained true \
 
 自带 WebView2 的版本在上面的输出旁边放入固定版运行时目录 `WebView2Runtime`（内含 `msedgewebview2.exe`）即可。
 
+`tools/stub/` 是轻量版外层的原生引导（C++ Win32，静态 CRT），负责缺 .NET 时自动安装并释放内嵌的托管本体；需要 MSVC 与 Windows SDK 编译。
+
 ## 一键构建与签名
 
 四个版本可以一条命令全部产出：
@@ -53,7 +60,7 @@ dotnet publish WhaleShell.csproj -c Release -r win-x64 --self-contained true \
 pwsh ./tools/build.ps1 -Version 1.0.0 -Runtime "C:\path\to\WebView2Runtime"
 ```
 
-`-Runtime` 接受运行时目录（含 `msedgewebview2.exe`）、它的上级目录，或打包好的 zip；省略时从 `-RuntimeUrl` 或环境变量 `WEBVIEW2_RUNTIME_URL` 下载。产物落在 `artifacts/`，并打印 SHA-256。
+`-Runtime` 接受运行时目录（含 `msedgewebview2.exe`）、它的上级目录，或打包好的 zip；省略时从 `-RuntimeUrl` 或环境变量 `WEBVIEW2_RUNTIME_URL` 下载。脚本会用 MSVC 编译 `tools/stub/` 生成轻量版原生引导（需要带 C++ 工具链的 Visual Studio 与 Windows SDK）。产物落在 `artifacts/`，并打印 SHA-256。
 
 `tools/bootstrap/` 是自解压引导程序源码，本地与 CI 共用。
 
@@ -72,6 +79,8 @@ Artifact Configuration 的参考模板在 `signpath/artifact-configuration.xml`�
 ## 数据位置
 
 默认：exe 同目录的 `data` 文件夹。目录不可写时回退到 `%LOCALAPPDATA%\WhaleShell\data`。
+
+轻量版的托管本体由原生引导释放到 `%LOCALAPPDATA%\WhaleShell\app\<版本>\` 运行，`data` 仍位于轻量版 exe 的同级目录；升级时只清理 `%LOCALAPPDATA%\WhaleShell\app\` 下的旧版本目录，不触碰任何 `data` 目录。
 
 `data` 内含登录会话凭据，请勿分享或上传；共用设备用完请删除该文件夹并退出账号。删除 `data` 等于清除登录状态，下次启动会重新显示声明。
 
