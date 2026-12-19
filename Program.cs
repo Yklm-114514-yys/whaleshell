@@ -420,7 +420,6 @@ internal sealed class MainForm : Form
 
     private static bool IsAuthHost(Uri uri)
     {
-        if (IsInternalHost(uri)) return true;
         foreach (var host in AuthHosts)
         {
             if (uri.Host.Equals(host, StringComparison.OrdinalIgnoreCase) ||
