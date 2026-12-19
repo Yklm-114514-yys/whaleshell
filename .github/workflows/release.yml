@@ -15,8 +15,8 @@ permissions:
   actions: read
 
 env:
-  # WebView2 固定版运行时来源，默认取 v1.0.0 的 webview 包，可用仓库变量覆盖
-  WEBVIEW2_RUNTIME_URL: ${{ vars.WEBVIEW2_RUNTIME_URL || 'https://github.com/Yklm-114514-yys/whaleshell/releases/download/v1.0.0/WhaleShell-1.0.0-webview.zip' }}
+  # WebView2 固定版运行时来源，默认取 runtime-webview2 预发布里的运行时 zip，可用仓库变量覆盖
+  WEBVIEW2_RUNTIME_URL: ${{ vars.WEBVIEW2_RUNTIME_URL || 'https://github.com/Yklm-114514-yys/whaleshell/releases/download/runtime-webview2/WebView2Runtime-160.0.4443.27.zip' }}
 
 jobs:
   build:

@@ -64,7 +64,7 @@ pwsh ./tools/build.ps1 -Version 1.0.0 -Runtime "C:\path\to\WebView2Runtime"
 | `SIGNPATH_ORGANIZATION_ID` | variable | 组织 ID |
 | `SIGNPATH_PROJECT_SLUG` | variable | 项目 slug |
 | `SIGNPATH_SIGNING_POLICY_SLUG` | variable | 签名策略 slug |
-| `WEBVIEW2_RUNTIME_URL` | variable（可选） | 运行时 zip 地址，默认取 v1.0.0 的 webview 包 |
+| `WEBVIEW2_RUNTIME_URL` | variable（可选） | 运行时 zip 地址，默认取 `runtime-webview2` 预发布里的固定版运行时 |
 
 Artifact Configuration 的参考模板在 `signpath/artifact-configuration.xml`。
 
