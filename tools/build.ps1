@@ -57,6 +57,7 @@ function Build-Setup([string]$payload, [string]$outSub, [bool]$selfContained) {
         "--self-contained", $(if ($selfContained) { "true" } else { "false" }),
         "-p:PublishSingleFile=true",
         "-p:IncludeNativeLibrariesForSelfExtract=true",
+        ("-p:Version={0}" -f $Version),
         ("-p:Payload={0}" -f $payload),
         "-o", $out
     )
@@ -161,13 +162,14 @@ New-Item -ItemType Directory -Force $OutDir, $work | Out-Null
 
 Write-Host "== 构建轻量版"
 dotnet publish (Join-Path $repo "WhaleShell.csproj") -c Release -r win-x64 --self-contained false `
-    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o (Join-Path $work "light")
+    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+    ("-p:Version={0}" -f $Version) -o (Join-Path $work "light")
 Assert-Exit "轻量版构建"
 
 Write-Host "== 构建自带 NET 版"
 dotnet publish (Join-Path $repo "WhaleShell.csproj") -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:EnableCompressionInSingleFile=true -o (Join-Path $work "full")
+    -p:EnableCompressionInSingleFile=true ("-p:Version={0}" -f $Version) -o (Join-Path $work "full")
 Assert-Exit "自带 NET 版构建"
 
 $lightExe = Join-Path $work "light\WhaleShell.exe"

@@ -23,9 +23,7 @@
 | 自带 WebView2 | 否 | 是 | 自解压 exe，约 398 MB | 815 MB | 系统已有 .NET 11、缺 WebView2 运行时 |
 | 全自带 | 是 | 是 | 自解压 exe，约 497 MB | 867 MB | 两个依赖都没有 |
 
-自带 WebView2 的两个版本是自解压程序：双击后显示「正在解压运行环境…」进度条，把 `WhaleShell.exe` 与 `WebView2Runtime\` 解压到 exe 所在目录，完成后自动启动本体，引导程序自身删除。
-
-解压出的 `WhaleShell.exe` 必须与 `WebView2Runtime` 文件夹保持同目录，不要拆开或改名。
+自带 WebView2 的两个版本是自解压安装程序：双击后显示「正在安装 WhaleShell…」进度条，把本体与 `WebView2Runtime\` 安装到 `%LOCALAPPDATA%\WhaleShell\`（同时生成 `data\` 保存登录状态），完成后自动启动本体；exe 所在目录不会留下任何解压文件，原自解压 exe 保留作为启动入口，再次双击直接启动，升级时覆盖安装到同一目录。`WhaleShell.exe` 与 `WebView2Runtime\` 必须保持同目录，不要拆开或改名。
 
 ## 环境要求
 
@@ -78,7 +76,8 @@ Artifact Configuration 的参考模板在 `signpath/artifact-configuration.xml`�
 
 ## 数据位置
 
-默认：exe 同目录的 `data` 文件夹。目录不可写时回退到 `%LOCALAPPDATA%\WhaleShell\data`。
+- 轻量版、自带 NET 版：exe 同目录的 `data` 文件夹；目录不可写时回退到 `%LOCALAPPDATA%\WhaleShell\data`。
+- 自带 WebView2、全自带（自解压安装版）：程序与数据装在 `%LOCALAPPDATA%\WhaleShell\`，`data` 就在该目录下，升级覆盖安装不会删除 `data`。
 
 轻量版的托管本体由原生引导释放到 `%LOCALAPPDATA%\WhaleShell\app\<版本>\` 运行，`data` 仍位于轻量版 exe 的同级目录；升级时只清理 `%LOCALAPPDATA%\WhaleShell\app\` 下的旧版本目录，不触碰任何 `data` 目录。
 

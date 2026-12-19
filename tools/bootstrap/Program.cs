@@ -6,9 +6,10 @@ namespace WhaleShellSetup;
 
 internal static class Program
 {
-    private const string AppExeName = "WhaleShell.exe";
-    private const string LiteExeName = "WhaleShell-lite.exe";
-    private const int RequiredDotNetMajor = 11;
+    internal const string AppExeName = "WhaleShell.exe";
+    internal const string LiteExeName = "WhaleShell-lite.exe";
+    internal const int RequiredDotNetMajor = 11;
+    private const string VersionFileName = "app_version.txt";
 
     [STAThread]
     private static void Main()
@@ -17,59 +18,35 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        var dir = AppContext.BaseDirectory;
-        var appExe = ChooseAppExe(dir);
-        var runtimeExe = Path.Combine(dir, "WebView2Runtime", "msedgewebview2.exe");
+        var installDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WhaleShell");
+        var appExe = Path.Combine(installDir, AppExeName);
+        var runtimeExe = Path.Combine(installDir, "WebView2Runtime", "msedgewebview2.exe");
+        var version = typeof(Program).Assembly.GetName().Version?.ToString() ?? "0.0.0.0";
 
-        // 环境已解压过：直接启动本体
-        if (File.Exists(appExe) && File.Exists(runtimeExe))
+        // 已经装好同版本：直接启动，不再解压；本 exe 保留作为启动入口
+        if (IsInstalled(installDir, appExe, runtimeExe, version))
         {
-            Launch(appExe);
-            RemoveSelf();
+            Launch(appExe, installDir);
             return;
         }
 
-        using var form = new ProgressForm(dir);
+        using var form = new InstallForm(installDir, version);
         Application.Run(form);
 
         if (!form.Succeeded)
         {
-            MessageBox.Show(form.LastError ?? "解压失败，请重新下载后重试。", "WhaleShell",
+            MessageBox.Show(form.LastError ?? "安装失败，请重新下载后重试。", "WhaleShell",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
-        Launch(ChooseAppExe(dir));
-        RemoveSelf();
+        if (!Launch(appExe, installDir))
+            MessageBox.Show("WhaleShell 已安装到 " + installDir + "，但启动失败，请手动运行其中的 WhaleShell.exe。",
+                "WhaleShell", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
-    private static void Launch(string exe)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo(exe)
-            {
-                UseShellExecute = true,
-                WorkingDirectory = Path.GetDirectoryName(exe)
-            });
-        }
-        catch
-        {
-        }
-    }
-
-    // 轻量版体积小、启动快，但依赖系统 .NET 桌面运行时；没装就用自带 NET 的版本
-    private static string ChooseAppExe(string dir)
-    {
-        var full = Path.Combine(dir, AppExeName);
-        var lite = Path.Combine(dir, LiteExeName);
-
-        if (DesktopRuntimeInstalled(RequiredDotNetMajor))
-            return File.Exists(lite) ? lite : full;
-        return File.Exists(full) ? full : lite;
-    }
-
-    private static bool DesktopRuntimeInstalled(int major)
+    internal static bool DesktopRuntimeInstalled(int major)
     {
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             "dotnet", "shared", "Microsoft.WindowsDesktop.App");
@@ -77,45 +54,60 @@ internal static class Program
 
         foreach (var path in Directory.GetDirectories(root))
         {
-            if (Version.TryParse(Path.GetFileName(path).Split('-')[0], out var version) && version.Major >= major)
+            if (Version.TryParse(Path.GetFileName(path).Split('-')[0], out var version) && version.Major == major)
                 return true;
         }
         return false;
     }
 
-    // 引导程序的任务只有解压，启动本体后删除自己
-    private static void RemoveSelf()
+    private static bool IsInstalled(string installDir, string appExe, string runtimeExe, string version)
     {
-        var self = Environment.ProcessPath;
-        if (string.IsNullOrEmpty(self) || !File.Exists(self)) return;
+        if (!File.Exists(appExe) || !File.Exists(runtimeExe)) return false;
+        var versionFile = Path.Combine(installDir, VersionFileName);
         try
         {
-            Process.Start(new ProcessStartInfo("cmd.exe", $"/c ping -n 3 127.0.0.1 >nul & del /f /q \"{self}\"")
-            {
-                CreateNoWindow = true,
-                UseShellExecute = false
-            });
+            return File.Exists(versionFile) && File.ReadAllText(versionFile).Trim() == version;
         }
-        catch
+        catch (Exception)
         {
+            return false;
+        }
+    }
+
+    private static bool Launch(string exe, string workingDir)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(exe)
+            {
+                UseShellExecute = true,
+                WorkingDirectory = workingDir
+            });
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 }
 
-internal sealed class ProgressForm : Form
+internal sealed class InstallForm : Form
 {
-    private readonly string targetDir;
+    private readonly string installDir;
+    private readonly string version;
     private readonly ProgressBar bar = new() { Minimum = 0, Maximum = 1000, Dock = DockStyle.Fill };
     private readonly Label percent = new() { Text = "0%", AutoSize = true, Anchor = AnchorStyles.Right };
-    private readonly Label status = new() { Text = "正在解压运行环境…", AutoSize = true };
+    private readonly Label status = new() { Text = "正在安装 WhaleShell…", AutoSize = true };
     private int lastPercent = -1;
 
     public bool Succeeded { get; private set; }
     public string? LastError { get; private set; }
 
-    public ProgressForm(string targetDir)
+    public InstallForm(string installDir, string version)
     {
-        this.targetDir = targetDir;
+        this.installDir = installDir;
+        this.version = version;
         Text = "WhaleShell";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -153,7 +145,7 @@ internal sealed class ProgressForm : Form
         {
             try
             {
-                Extract();
+                Install();
                 Succeeded = true;
             }
             catch (Exception ex)
@@ -168,19 +160,70 @@ internal sealed class ProgressForm : Form
         });
     }
 
-    private void Extract()
+    private void Install()
+    {
+        Directory.CreateDirectory(installDir);
+        var staging = Path.Combine(installDir, "staging-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(staging);
+            ExtractPayload(staging);
+
+            try
+            {
+                var runtimeDest = Path.Combine(installDir, "WebView2Runtime");
+                if (Directory.Exists(runtimeDest)) Directory.Delete(runtimeDest, true);
+                Directory.Move(Path.Combine(staging, "WebView2Runtime"), runtimeDest);
+                File.Copy(Path.Combine(staging, Program.AppExeName), Path.Combine(installDir, Program.AppExeName), true);
+                File.WriteAllText(Path.Combine(installDir, "app_version.txt"), version);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidOperationException("写入安装文件失败，请先关闭正在运行的 WhaleShell 后重试。\n" + ex.Message, ex);
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    private void ExtractPayload(string staging)
     {
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip")
                            ?? throw new InvalidOperationException("安装包内容缺失。");
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
 
-        long total = zip.Entries.Sum(e => e.Length);
-        long done = 0;
-        var buffer = new byte[81920];
+        bool useLite = Program.DesktopRuntimeInstalled(Program.RequiredDotNetMajor) &&
+                       zip.Entries.Any(e => IsRootEntry(e, Program.LiteExeName));
+        string wantedExe = useLite ? Program.LiteExeName : Program.AppExeName;
 
+        long total = 0;
         foreach (var entry in zip.Entries)
         {
-            var target = Path.Combine(targetDir, entry.FullName);
+            if (IsRootExeEntry(entry, out var exeName) && !exeName.Equals(wantedExe, StringComparison.OrdinalIgnoreCase))
+                continue;
+            total += entry.Length;
+        }
+
+        long done = 0;
+        var buffer = new byte[81920];
+        foreach (var entry in zip.Entries)
+        {
+            string relative = entry.FullName;
+            if (IsRootExeEntry(entry, out var exeName))
+            {
+                if (!exeName.Equals(wantedExe, StringComparison.OrdinalIgnoreCase)) continue;
+                relative = Program.AppExeName;
+            }
+
+            var target = Path.Combine(staging, relative);
             if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
             {
                 Directory.CreateDirectory(target);
@@ -198,6 +241,22 @@ internal sealed class ProgressForm : Form
                 Report(total == 0 ? 1000 : (int)(done * 1000 / total));
             }
         }
+    }
+
+    // 只认压缩包根目录下的 WhaleShell.exe / WhaleShell-lite.exe
+    private static bool IsRootExeEntry(ZipArchiveEntry entry, out string name)
+    {
+        string full = entry.FullName.Replace('\\', '/');
+        name = "";
+        if (full.IndexOf('/') >= 0) return false;
+        name = full;
+        return name.Equals(Program.AppExeName, StringComparison.OrdinalIgnoreCase) ||
+               name.Equals(Program.LiteExeName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsRootEntry(ZipArchiveEntry entry, string expected)
+    {
+        return IsRootExeEntry(entry, out var name) && name.Equals(expected, StringComparison.OrdinalIgnoreCase);
     }
 
     private void Report(int value)
