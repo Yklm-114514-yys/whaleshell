@@ -27,7 +27,7 @@
 
 ## 环境要求
 
-Windows 10 / 11 x64。轻量版需要 .NET 11 桌面运行时与 Microsoft Edge WebView2 运行时（主流系统均已自带）。缺少 WebView2 运行时时会提示下载地址并正常退出。
+Windows 10 / 11 x64。轻量版需要 .NET 11 桌面运行时与 Microsoft Edge WebView2 运行时（主流系统均已自带）。缺少 WebView2 运行时时会弹窗给出两个链接：官方运行时下载页，以及自带运行时的 WhaleShell 版本。
 
 ## 构建
 
