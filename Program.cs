@@ -17,29 +17,139 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        var browserFolder = BundledRuntimeFolder();
-
-        // WebView2 运行时缺失时自动下载官方安装器并静默安装，装完仍缺或失败时给重试与手动下载入口
-        if (!DependencySetup.WebView2Available(browserFolder) && !DependencySetup.EnsureWebView2(browserFolder))
+        // 内置 NET 版的单文件本体如果在安装目录之外运行，就当作安装包：装到 %LOCALAPPDATA%\WhaleShell 再启动
+        string installRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WhaleShell");
+        string selfPath = Environment.ProcessPath ?? "";
+        if (!IsInInstallDir(selfPath, installRoot))
+        {
+            InstallFromPackage(installRoot, selfPath);
             return;
+        }
 
-        // 首次启动：未同意过条款就弹免责声明；拒绝则退出，不建 data、不写标记，下次仍会弹出
+        var browserFolder = BundledRuntimeFolder();
+        bool missingWebView2 = !DependencySetup.WebView2Available(browserFolder);
+
+        // 首次启动：先弹免责声明与法律条款；拒绝则直接退出，不下载、不安装、不建 data
+        if (!AppPaths.ConsentAccepted())
+        {
+            using var consent = new ConsentForm(AppIcon.Load());
+            if (consent.ShowDialog() != DialogResult.Yes) return;
+        }
+
+        // 缺少 WebView2：先弹确认说明要下载安装什么，用户再点一次确认才开工；取消则退出，同样不建 data
+        if (missingWebView2 && !DependencySetup.EnsureWebView2(browserFolder)) return;
+
+        // 条款已同意、依赖就绪，此时才创建 data 并记录同意时间
         if (!AppPaths.MarkerExists())
         {
-            using var consent = new ConsentForm();
-            if (consent.ShowDialog() != DialogResult.Yes) return;
-
             var dataDir = AppPaths.ResolveDataDir();
             File.WriteAllText(Path.Combine(dataDir, "agreement_accepted"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
         }
 
+        // 登记「已安装的应用」卸载项并释放卸载器（四版本统一）
+        InstallRegistration.Ensure();
+
         Application.Run(new MainForm());
     }
 
+    private static bool IsInInstallDir(string exePath, string installRoot)
+    {
+        try
+        {
+            return string.Equals(Path.GetFullPath(exePath), Path.Combine(installRoot, "WhaleShell.exe"),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    // 单文件本体从别处运行（例如桌面上的 WhaleShell-1.1.0-selfcontained.exe）：
+    // 弹条款 -> 复制本体到安装目录 -> 写 app_version -> 建桌面快捷方式 -> 启动安装后的本体 -> 清掉安装包自身
+    private static void InstallFromPackage(string installRoot, string selfPath)
+    {
+        if (string.IsNullOrEmpty(selfPath)) return;
+        string appExe = Path.Combine(installRoot, "WhaleShell.exe");
+
+        if (!AppPaths.ConsentAccepted())
+        {
+            using var consent = new ConsentForm(AppIcon.Load());
+            if (consent.ShowDialog() != DialogResult.Yes) return;
+        }
+
+        if (File.Exists(appExe))
+        {
+            var choice = NoticeDialog.AskCustom("WhaleShell — 已安装",
+                "WhaleShell 已安装到：\n" + installRoot +
+                "\n\n点击“覆盖安装”重新安装（保留 data 数据）；点击“直接启动”打开已安装的程序。",
+                ("覆盖安装", DialogResult.Yes), ("直接启动", DialogResult.No));
+            if (choice != DialogResult.Yes)
+            {
+                LaunchInstalled(appExe, installRoot);
+                return;
+            }
+        }
+
+        try
+        {
+            Directory.CreateDirectory(installRoot);
+            string temp = appExe + ".tmp";
+            File.Copy(selfPath, temp, true);
+            File.Move(temp, appExe, true);
+        }
+        catch (Exception ex)
+        {
+            NoticeDialog.Ask("WhaleShell", "安装失败：\n" + ex.Message, MessageBoxButtons.OK);
+            return;
+        }
+
+        var version = typeof(Program).Assembly.GetName().Version ?? new Version(1, 1, 0);
+        try
+        {
+            File.WriteAllText(Path.Combine(installRoot, "app_version.txt"),
+                version + "|" + new FileInfo(appExe).Length);
+            string dataDir = Path.Combine(installRoot, "data");
+            Directory.CreateDirectory(dataDir);
+            string marker = Path.Combine(dataDir, "agreement_accepted");
+            if (!File.Exists(marker)) File.WriteAllText(marker, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+        }
+        catch (Exception)
+        {
+        }
+
+        ShellHelper.CreateDesktopShortcut(appExe);
+        LaunchInstalled(appExe, installRoot);
+        ShellHelper.DeleteFileLater(selfPath);
+    }
+
+    private static void LaunchInstalled(string appExe, string installDir)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(appExe) { UseShellExecute = false, WorkingDirectory = installDir });
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    // 自带运行时目录：只有目录里的 WebView2 确实可用时才采用，否则交给系统运行时，
+    // 避免「目录存在但不可用」时误判为缺失并反复走下载安装
     public static string? BundledRuntimeFolder()
     {
         var dir = Path.Combine(AppPaths.BaseDir, "WebView2Runtime");
-        return File.Exists(Path.Combine(dir, "msedgewebview2.exe")) ? dir : null;
+        if (!File.Exists(Path.Combine(dir, "msedgewebview2.exe"))) return null;
+        try
+        {
+            CoreWebView2Environment.GetAvailableBrowserVersionString(dir);
+            return dir;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 }
 
@@ -67,6 +177,10 @@ internal static class AppPaths
     public static bool MarkerExists() =>
         File.Exists(Path.Combine(ExeData, "agreement_accepted")) ||
         File.Exists(Path.Combine(FallbackData, "agreement_accepted"));
+
+    // 原生引导缺 .NET 时已弹过条款并得到同意，用环境变量告知，避免同一次启动重复弹窗
+    public static bool ConsentAccepted() =>
+        Environment.GetEnvironmentVariable("WHALESHELL_CONSENT_GRANTED") == "1" || MarkerExists();
 
     public static string ResolveDataDir()
     {
@@ -98,101 +212,6 @@ internal static class AppIcon
             if (stream != null) return cached = new Icon(stream);
         }
         return cached = Icon.ExtractAssociatedIcon(Application.ExecutablePath)!;
-    }
-}
-
-internal sealed class ConsentForm : Form
-{
-    private const string Terms = """
-        【免责声明与法律条款】
-
-        WhaleShell（以下简称“本程序”）是一款第三方网页窗口容器。
-
-        一、软件性质
-        1. 本程序仅提供访问指定网页（https://chat.deepseek.com）的窗口入口，与网页服务提供方无任何关联，不代表、不隶属于其官方。
-        2. 本程序不提供、不存储、不生成任何人工智能内容。
-        3. 本程序不修改、不注入、不拦截目标网页的代码、界面与通信内容。
-
-        二、个人信息与数据
-        1. 本程序不向开发者服务器上传或收集您的对话内容、账号信息与个人信息。
-        2. 为保持登录状态，本程序会在本地 data 文件夹保存目标网页产生的 cookie、localStorage 等数据，仅用于本地登录会话。
-        3. data 文件夹仅在您点击“允许”后创建；点击“拒绝”不会生成本地数据目录。
-        4. data 文件夹可能包含登录会话凭据，请勿随意分享；在共用设备上使用后，请删除该文件夹并退出账号。
-        5. 若程序所在目录不可写，数据将保存到 %LOCALAPPDATA%\WhaleShell\data。
-        6. 对话内容、账号信息等由目标网页服务提供方处理，适用其服务条款与隐私政策。
-
-        三、法律依据与用户义务
-        依据《中华人民共和国网络安全法》《中华人民共和国数据安全法》《中华人民共和国个人信息保护法》《中华人民共和国未成年人保护法》《互联网信息服务管理办法》《生成式人工智能服务管理暂行办法》等法律法规：
-        1. 您不得利用本程序从事危害国家安全、泄露国家秘密、破坏社会稳定的活动；
-        2. 您不得发布、输入、传播违法信息，不得侵害他人合法权益；
-        3. 您不得利用本程序侵犯他人知识产权、隐私权、名誉权等人格权益；
-        4. 您应同时遵守目标网页服务提供方的服务条款，不得批量账号共享、自动化抓取、逆向工程或绕过安全验证；
-        5. 未成年人应在监护人同意和指导下使用。
-
-        四、风险与责任
-        1. 第三方服务可能变更、中断或停止，本程序不对因此产生的任何损失承担责任；
-        2. 因您违反法律法规或本声明造成的后果，由您自行承担；
-        3. 依据《中华人民共和国民法典》相关规定，本声明不免除法律强制规定不得免除的责任。
-
-        五、商标声明
-        本程序中提及的第三方名称、商标仅用于指明访问入口，相关权利归原权利人所有。
-
-        六、确认
-        点击“允许”即表示您已阅读、理解并同意以上条款；点击“拒绝”本程序将不会运行，且不计入启动次数，下次启动将再次显示本声明。
-        """;
-
-    public ConsentForm()
-    {
-        Text = "免责声明与法律条款";
-        Icon = AppIcon.Load();
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        ShowInTaskbar = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(800, 660);
-        Font = new Font("Microsoft YaHei UI", 9F);
-
-        var body = new RichTextBox
-        {
-            Text = Terms,
-            ReadOnly = true,
-            Dock = DockStyle.Fill,
-            BorderStyle = BorderStyle.None,
-            BackColor = SystemColors.Window,
-            DetectUrls = false,
-            ScrollBars = RichTextBoxScrollBars.Vertical
-        };
-
-        var buttons = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Bottom,
-            FlowDirection = FlowDirection.RightToLeft,
-            Height = 56,
-            Padding = new Padding(8)
-        };
-        var deny = new Button { Text = "拒绝", Size = new Size(110, 34), DialogResult = DialogResult.No };
-        var allow = new Button { Text = "允许", Size = new Size(110, 34), DialogResult = DialogResult.Yes };
-        buttons.Controls.Add(deny);
-        buttons.Controls.Add(allow);
-
-        var title = new Label
-        {
-            Text = "免责声明与法律条款",
-            Font = new Font("Microsoft YaHei UI", 12F, FontStyle.Bold),
-            Dock = DockStyle.Top,
-            Height = 40,
-            Padding = new Padding(4, 8, 0, 0)
-        };
-
-        var container = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16) };
-        container.Controls.Add(body);
-        container.Controls.Add(buttons);
-        container.Controls.Add(title);
-        Controls.Add(container);
-
-        AcceptButton = allow;
-        CancelButton = deny;
     }
 }
 

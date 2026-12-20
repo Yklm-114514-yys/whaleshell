@@ -19,7 +19,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../ConsentForm.cs" Link="ConsentForm.cs" />
+    <Compile Include="../../NoticeDialog.cs" Link="NoticeDialog.cs" />
+    <Compile Include="../../ShellHelper.cs" Link="ShellHelper.cs" />
     <EmbeddedResource Include="../../icon.ico" LogicalName="icon.ico" />
+    <EmbeddedResource Include="../../terms.txt" LogicalName="terms.txt" />
     <EmbeddedResource Include="$(Payload)" LogicalName="payload.zip" Condition="'$(Payload)' != ''" />
   </ItemGroup>
 

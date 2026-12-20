@@ -77,6 +77,19 @@ function Find-VcVars {
     return $vcvars
 }
 
+# 条款正文单一来源：托管端内嵌 terms.txt，原生引导从同一文件生成 terms.h
+function Write-TermsHeader([string]$dir) {
+    $terms = New-Object System.Text.StringBuilder
+    [void]$terms.AppendLine("// 由 build.ps1 从 terms.txt 生成，请勿手工编辑")
+    [void]$terms.AppendLine("static const wchar_t* kTerms =")
+    foreach ($line in (Get-Content (Join-Path $repo "terms.txt") -Encoding UTF8)) {
+        $escaped = $line.Replace("\", "\\").Replace('"', '\"')
+        [void]$terms.AppendLine("L`"$escaped\r\n`"")
+    }
+    [void]$terms.AppendLine("L`"`";")
+    Set-Content -Path (Join-Path $dir "terms.h") -Value $terms.ToString() -Encoding UTF8
+}
+
 # 原生引导：静态链接 CRT（/MT），不依赖 VC++ 运行库；缺 .NET 时自动下载安装，然后释放并启动内嵌的托管鲸壳
 function Build-LightStub([string]$appExe, [string]$version, [string]$outExe) {
     $vcvars = Find-VcVars
@@ -86,11 +99,13 @@ function Build-LightStub([string]$appExe, [string]$version, [string]$outExe) {
         Copy-Item (Join-Path $PSScriptRoot "stub\*") $stubWork -Force
         Copy-Item (Join-Path $repo "icon.ico") (Join-Path $stubWork "icon.ico") -Force
         Copy-Item $appExe (Join-Path $stubWork "app_embed.exe") -Force
+        Write-TermsHeader $stubWork
 
         $parts = @($version.Split(".") | ForEach-Object { [int]$_ })
         while ($parts.Count -lt 4) { $parts += 0 }
         $v4 = ($parts[0..3] -join ",")
-        Set-Content -Path (Join-Path $stubWork "version.h") -Value "#define APP_VERSION L`"$version`"" -Encoding Ascii
+        $fullVersion = ($parts[0..3] -join ".")
+        Set-Content -Path (Join-Path $stubWork "version.h") -Value "#define APP_VERSION L`"$version`"`r`n#define APP_VERSION_FULL L`"$fullVersion`"" -Encoding Ascii
         $rc = @"
 1 ICON "icon.ico"
 102 RCDATA "app_embed.exe"
@@ -128,7 +143,7 @@ call "$vcvars" >nul
 if errorlevel 1 exit /b 1
 rc.exe /nologo /fo stub.res stub.rc
 if errorlevel 1 exit /b 2
-cl.exe /nologo /utf-8 /O2 /MT /std:c++17 /DUNICODE /D_UNICODE /EHsc /W3 stub.cpp core.cpp /Fe:WhaleShellStub.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO stub.res winhttp.lib wintrust.lib crypt32.lib bcrypt.lib comctl32.lib shell32.lib ole32.lib advapi32.lib user32.lib gdi32.lib
+cl.exe /nologo /utf-8 /O2 /MT /std:c++17 /DUNICODE /D_UNICODE /EHsc /W3 stub.cpp core.cpp /Fe:WhaleShellStub.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO stub.res winhttp.lib wintrust.lib crypt32.lib bcrypt.lib comctl32.lib shell32.lib ole32.lib advapi32.lib user32.lib gdi32.lib uuid.lib
 if errorlevel 1 exit /b 3
 dumpbin.exe /nologo /dependents WhaleShellStub.exe > dependents.txt
 exit /b 0
@@ -157,19 +172,185 @@ exit /b 0
     }
 }
 
+# 卸载器：C++ Win32 静态 CRT，不依赖 .NET；嵌进 WhaleShell 本体，首次运行释放到 %LOCALAPPDATA%\WhaleShell\uninstall.exe
+function Build-Uninstaller([string]$version) {
+    $vcvars = Find-VcVars
+    $uwork = Join-Path ([IO.Path]::GetTempPath()) ("whaleshell-uninst-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force $uwork | Out-Null
+    try {
+        Copy-Item (Join-Path $PSScriptRoot "uninstaller\*") $uwork -Force
+        Copy-Item (Join-Path $repo "icon.ico") (Join-Path $uwork "icon.ico") -Force
+        $parts = @($version.Split(".") | ForEach-Object { [int]$_ })
+        while ($parts.Count -lt 4) { $parts += 0 }
+        $v4 = ($parts[0..3] -join ",")
+        $rc = @"
+1 ICON "icon.ico"
+1 VERSIONINFO
+FILEVERSION $v4
+PRODUCTVERSION $v4
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404b0"
+    BEGIN
+      VALUE "CompanyName", "WhaleShell"
+      VALUE "FileDescription", "WhaleShell Uninstaller"
+      VALUE "FileVersion", "$version"
+      VALUE "InternalName", "WhaleShellUninstaller"
+      VALUE "OriginalFilename", "uninstall.exe"
+      VALUE "ProductName", "WhaleShell"
+      VALUE "ProductVersion", "$version"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x804, 1200
+  END
+END
+"@
+        Set-Content -Path (Join-Path $uwork "uninst.rc") -Value $rc -Encoding Ascii
+        $bat = @"
+@echo off
+cd /d "%~dp0"
+call "$vcvars" >nul
+if errorlevel 1 exit /b 1
+rc.exe /nologo /fo uninst.res uninst.rc
+if errorlevel 1 exit /b 2
+cl.exe /nologo /utf-8 /O2 /MT /std:c++17 /DUNICODE /D_UNICODE /EHsc /W3 uninstaller.cpp /Fe:WhaleShellUninstaller.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO uninst.res advapi32.lib shell32.lib user32.lib gdi32.lib ole32.lib
+if errorlevel 1 exit /b 3
+exit /b 0
+"@
+        Set-Content -Path (Join-Path $uwork "build.bat") -Value $bat -Encoding Ascii
+        Push-Location $uwork
+        try {
+            & cmd.exe /c build.bat *> build.log
+            $code = $LASTEXITCODE
+        }
+        finally { Pop-Location }
+        $log = if (Test-Path (Join-Path $uwork "build.log")) { Get-Content (Join-Path $uwork "build.log") -Raw } else { "" }
+        if ($code -ne 0) { throw "卸载器编译失败（退出码 $code）：`n$log" }
+        $exe = Join-Path $uwork "WhaleShellUninstaller.exe"
+        if (-not (Test-Path $exe)) { throw "卸载器未产出：`n$log" }
+        $outDir = Join-Path $work "uninstaller"
+        New-Item -ItemType Directory -Force $outDir | Out-Null
+        $outExe = Join-Path $outDir "uninstall.exe"
+        Copy-Item -Force $exe $outExe
+        return $outExe
+    }
+    finally {
+        Remove-Item -Recurse -Force $uwork -ErrorAction SilentlyContinue
+    }
+}
+
+# 自带 WebView2 版的原生前置引导（静态 CRT，/DOVERLAY_PAYLOAD）：缺 .NET 时自动下载安装；
+# 已安装时直接启动本体；否则把追加在自身尾部的框架依赖托管引导（WhaleShellSetup.exe）释放到缓存并启动
+function Build-WebViewStub([string]$payloadExe, [string]$version, [string]$outExe) {
+    $vcvars = Find-VcVars
+    $stubWork = Join-Path ([IO.Path]::GetTempPath()) ("whaleshell-wvstub-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force $stubWork | Out-Null
+    try {
+        Copy-Item (Join-Path $PSScriptRoot "stub\*") $stubWork -Force
+        Copy-Item (Join-Path $repo "icon.ico") (Join-Path $stubWork "icon.ico") -Force
+        Write-TermsHeader $stubWork
+
+        $parts = @($version.Split(".") | ForEach-Object { [int]$_ })
+        while ($parts.Count -lt 4) { $parts += 0 }
+        $v4 = ($parts[0..3] -join ",")
+        $fullVersion = ($parts[0..3] -join ".")
+        Set-Content -Path (Join-Path $stubWork "version.h") -Value "#define APP_VERSION L`"$version`"`r`n#define APP_VERSION_FULL L`"$fullVersion`"" -Encoding Ascii
+        $payloadSize = (Get-Item $payloadExe).Length
+        Set-Content -Path (Join-Path $stubWork "payload.h") -Value "#define PAYLOAD_SIZE $($payloadSize)ULL" -Encoding Ascii
+        $rc = @"
+1 ICON "icon.ico"
+1 24 "stub.manifest"
+1 VERSIONINFO
+FILEVERSION $v4
+PRODUCTVERSION $v4
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404b0"
+    BEGIN
+      VALUE "CompanyName", "WhaleShell"
+      VALUE "FileDescription", "WhaleShell Setup"
+      VALUE "FileVersion", "$version"
+      VALUE "InternalName", "WhaleShell"
+      VALUE "OriginalFilename", "WhaleShell-$version-webview.exe"
+      VALUE "ProductName", "WhaleShell"
+      VALUE "ProductVersion", "$version"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x804, 1200
+  END
+END
+"@
+        Set-Content -Path (Join-Path $stubWork "stub.rc") -Value $rc -Encoding Ascii
+        $bat = @"
+@echo off
+cd /d "%~dp0"
+call "$vcvars" >nul
+if errorlevel 1 exit /b 1
+rc.exe /nologo /fo stub.res stub.rc
+if errorlevel 1 exit /b 2
+cl.exe /nologo /utf-8 /O2 /MT /std:c++17 /DUNICODE /D_UNICODE /EHsc /W3 /DOVERLAY_PAYLOAD stub.cpp core.cpp /Fe:WhaleShellStub.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:NO stub.res winhttp.lib wintrust.lib crypt32.lib bcrypt.lib comctl32.lib shell32.lib ole32.lib advapi32.lib user32.lib gdi32.lib uuid.lib
+if errorlevel 1 exit /b 3
+dumpbin.exe /nologo /dependents WhaleShellStub.exe > dependents.txt
+exit /b 0
+"@
+        Set-Content -Path (Join-Path $stubWork "build.bat") -Value $bat -Encoding Ascii
+        Push-Location $stubWork
+        try {
+            & cmd.exe /c build.bat *> build.log
+            $code = $LASTEXITCODE
+        }
+        finally { Pop-Location }
+        $log = if (Test-Path (Join-Path $stubWork "build.log")) { Get-Content (Join-Path $stubWork "build.log") -Raw } else { "" }
+        if ($code -ne 0) { throw "原生前置引导编译失败（退出码 $code）：`n$log" }
+        $stubExe = Join-Path $stubWork "WhaleShellStub.exe"
+        if (-not (Test-Path $stubExe)) { throw "原生前置引导未产出：`n$log" }
+        $depsFile = Join-Path $stubWork "dependents.txt"
+        if (Test-Path $depsFile) {
+            $deps = Get-Content $depsFile -Raw
+            if ($deps -match "(?i)VCRUNTIME|MSVCP|ucrtbase") { throw "原生前置引导仍然依赖 VC++ 运行库：`n$deps" }
+        }
+        # 输出 = stub + 托管引导（追加数据放在 PE 之外，加载器自动忽略）
+        New-Item -ItemType Directory -Force (Split-Path $outExe) | Out-Null
+        $out = [IO.File]::Create($outExe)
+        try {
+            foreach ($part in @($stubExe, $payloadExe)) {
+                $in = [IO.File]::OpenRead($part)
+                try { $in.CopyTo($out, 1MB) } finally { $in.Dispose() }
+            }
+        }
+        finally { $out.Dispose() }
+    }
+    finally {
+        Remove-Item -Recurse -Force $stubWork -ErrorAction SilentlyContinue
+    }
+}
+
 $sevenZip = Find-SevenZip
 New-Item -ItemType Directory -Force $OutDir, $work | Out-Null
+
+Write-Host "== 构建卸载器"
+$uninstallerExe = Build-Uninstaller $Version
 
 Write-Host "== 构建轻量版"
 dotnet publish (Join-Path $repo "WhaleShell.csproj") -c Release -r win-x64 --self-contained false `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-    ("-p:Version={0}" -f $Version) -o (Join-Path $work "light")
+    ("-p:Version={0}" -f $Version) ("-p:UninstallerExe={0}" -f $uninstallerExe) -o (Join-Path $work "light")
 Assert-Exit "轻量版构建"
 
 Write-Host "== 构建自带 NET 版"
 dotnet publish (Join-Path $repo "WhaleShell.csproj") -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:EnableCompressionInSingleFile=true ("-p:Version={0}" -f $Version) -o (Join-Path $work "full")
+    -p:EnableCompressionInSingleFile=true ("-p:Version={0}" -f $Version) ("-p:UninstallerExe={0}" -f $uninstallerExe) -o (Join-Path $work "full")
 Assert-Exit "自带 NET 版构建"
 
 $lightExe = Join-Path $work "light\WhaleShell.exe"
@@ -222,8 +403,11 @@ New-PayloadZip $stageWebView $zipWebView
 New-PayloadZip $stageAllInOne $zipAllInOne
 
 Write-Host "== 构建自解压包"
-# 自带 WebView2 版假设系统已有 .NET，引导程序也用框架依赖版，省 55 MB
-$setupWebView = Build-Setup $zipWebView "setup-webview" $false
+# 自带 WebView2 版：框架依赖的托管引导 + 外层原生前置引导（缺 .NET 时自动下载安装，已安装则直接启动本体）
+$setupWebViewInner = Build-Setup $zipWebView "setup-webview" $false
+$setupWebView = Join-Path $work "webview-stub\WhaleShell-$Version-webview.exe"
+Build-WebViewStub $setupWebViewInner $Version $setupWebView
+# 全自带版：引导程序自带 .NET，payload 里带 self-contained 本体，无需再下载 .NET
 $setupAllInOne = Build-Setup $zipAllInOne "setup-allinone" $true
 
 $outputs = @{

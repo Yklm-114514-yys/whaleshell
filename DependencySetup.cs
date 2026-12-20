@@ -377,10 +377,18 @@ internal static class DependencySetup
         }
     }
 
-    // 缺少 WebView2 时自动下载官方安装器并静默安装；装完仍缺或失败时给出重试与手动下载入口
+    // 自带目录或系统安装的运行时任一可用即视为就绪（自动安装装的是系统运行时）
+    public static bool AnyWebView2Available(string? browserFolder) =>
+        WebView2Available(browserFolder) || WebView2Available(null);
+
+    // 缺少 WebView2 时先弹确认（说明下载与安装的内容、体积、权限），确认后才下载安装；
+    // 装完仍缺或失败时给出重试与手动下载入口
     public static bool EnsureWebView2(string? browserFolder)
     {
         if (WebView2Available(browserFolder)) return true;
+
+        // 未经确认不下载任何文件；取消即退出，调用方也不会创建 data 目录
+        if (!ConfirmInstall()) return false;
 
         while (true)
         {
@@ -395,13 +403,14 @@ internal static class DependencySetup
                 recheckFailed = form.RecheckFailed;
             }
 
-            if (outcome == DependencyInstallForm.Outcome.Installed && WebView2Available(browserFolder)) return true;
+            if (outcome == DependencyInstallForm.Outcome.Installed && AnyWebView2Available(browserFolder)) return true;
             if (outcome == DependencyInstallForm.Outcome.Cancelled) return false;
 
             string message = recheckFailed
                 ? "安装程序已完成，但重新检测仍未发现 WebView2 运行时。\n\n点击“是”重新下载并安装；点击“否”查看手动下载地址；点击“取消”退出程序。"
                 : $"自动安装 WebView2 运行时失败：\n{error}\n\n点击“是”重试；点击“否”查看手动下载地址；点击“取消”退出程序。";
-            var choice = MessageBox.Show(message, "WhaleShell", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+            string log = WriteFailureLog(error, recheckFailed);
+            var choice = NoticeDialog.Ask("WhaleShell", message + "\n\n详细原因已记录：\n" + log, MessageBoxButtons.YesNoCancel);
             if (choice == DialogResult.Yes) continue;
             if (choice == DialogResult.No)
             {
@@ -410,6 +419,42 @@ internal static class DependencySetup
             }
             return false;
         }
+    }
+
+    // 自动安装失败时把原因写进临时目录，便于用户反馈问题
+    private static string WriteFailureLog(string? error, bool recheckFailed)
+    {
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "WhaleShell");
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "install-error.log");
+            string bundled = Program.BundledRuntimeFolder() ?? "无（自带运行时缺失或不可用）";
+            string system = WebView2Available(null) ? "可用" : "不可用";
+            File.AppendAllText(path,
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] 自动安装失败\n" +
+                $"原因：{error}\n" +
+                $"重检失败：{recheckFailed}\n" +
+                $"自带运行时：{bundled}\n" +
+                $"系统运行时：{system}\n\n");
+            return path;
+        }
+        catch (Exception)
+        {
+            return "（日志写入失败）";
+        }
+    }
+
+    // 安装依赖前的二次确认：写清楚要下载什么、多大、要不要管理员权限
+    private static bool ConfirmInstall()
+    {
+        const string message =
+            "缺少运行环境：Microsoft Edge WebView2 运行时。\n\n" +
+            "点击“确定”后，程序将联网从微软官方服务器下载在线安装器（约 2 MB），" +
+            "并由它下载并安装 WebView2 运行时（约 150–300 MB，视系统而定）。\n" +
+            "安装包会校验数字签名；安装过程需要管理员权限，可能弹出“用户账户控制”窗口。\n\n" +
+            "点击“取消”将退出程序，不下载、不安装任何内容。";
+        return NoticeDialog.Ask("WhaleShell — 确认下载并安装运行环境", message, MessageBoxButtons.OKCancel) == DialogResult.OK;
     }
 }
 
@@ -447,6 +492,9 @@ internal sealed class DependencyInstallForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(600, 300);
         Font = new Font("Microsoft YaHei UI", 9F);
+        BackColor = SystemColors.Control;
+        ForeColor = SystemColors.ControlText;
+        DoubleBuffered = true;
 
         titleLabel = new Label
         {
@@ -496,7 +544,12 @@ internal sealed class DependencyInstallForm : Form
         AcceptButton = cancelButton;
         CancelButton = cancelButton;
         timer.Tick += OnTick;
-        Shown += async (_, _) => await RunAsync();
+        Shown += async (_, _) =>
+        {
+            Refresh();
+            Update();
+            await RunAsync();
+        };
         FormClosing += OnFormClosing;
     }
 
@@ -580,14 +633,15 @@ internal sealed class DependencyInstallForm : Form
                 return;
             }
             SetStatus("正在确认安装结果…", true);
-            for (int i = 0; i < 10; i++)
+            // 微软安装器返回后系统注册表可能还没更新，多等一会儿再判定
+            for (int i = 0; i < 30; i++)
             {
-                if (DependencySetup.WebView2Available(browserFolder))
+                if (DependencySetup.AnyWebView2Available(browserFolder))
                 {
                     Result = Outcome.Installed;
                     return;
                 }
-                await Task.Delay(800);
+                await Task.Delay(1000);
             }
             RecheckFailed = true;
             Error = "安装程序已完成，但重新检测仍未发现 WebView2 运行时。";
@@ -656,6 +710,9 @@ internal sealed class ManualLinksForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(620, 300);
         Font = new Font("Microsoft YaHei UI", 9F);
+        BackColor = SystemColors.Control;
+        ForeColor = SystemColors.ControlText;
+        DoubleBuffered = true;
 
         var title = new Label
         {
@@ -709,6 +766,13 @@ internal sealed class ManualLinksForm : Form
         Controls.AddRange(new Control[] { title, tip, official, standalone, release, hint, close });
         AcceptButton = close;
         CancelButton = close;
+
+        // 显示时立即完整重绘
+        Shown += (_, _) =>
+        {
+            Refresh();
+            Update();
+        };
     }
 
     private static void Open(string url)
