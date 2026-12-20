@@ -116,4 +116,15 @@ jobs:
         run: |
           gh release view "$TAG" >/dev/null 2>&1 \
             || gh release create "$TAG" --title "WhaleShell $VERSION（鲸壳）" --generate-notes
-          gh release upload "$TAG" dist/*.exe --clobber
+          # 已有同名附件则保留（例如本地手动上传的构建），只补传缺失的文件；不加 --clobber
+          gh release view "$TAG" --json assets -q '.assets[].name' > existing-assets.txt
+          for f in dist/*.exe; do
+            name=$(basename "$f")
+            if grep -qxF "$name" existing-assets.txt; then
+              echo "跳过已存在的附件：$name"
+              echo "- \`$name\`：Release 中已存在，跳过上传" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "上传附件：$name"
+              gh release upload "$TAG" "$f"
+            fi
+          done
