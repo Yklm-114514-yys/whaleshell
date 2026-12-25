@@ -4,13 +4,14 @@
 
 ## 特点
 
-- **启动快**：原生 WinForms 外壳，轻量版 exe 约 2.1 MB，窗口 0.5 秒内出现
+- **启动快**：原生 WinForms 外壳，轻量版 exe 约 2.5 MB，窗口 0.5 秒内出现
+- **单实例**：再次启动不会重复打开窗口，而是激活已运行的主窗口
 - **单窗口单页面**：无标签页、无地址栏、无菜单、无右键菜单、无开发者工具
 - **登录持久**：cookie、localStorage 保存在 exe 同目录的 `data` 文件夹，关闭重开仍是登录状态
 - **外链转交**：只有 `deepseek.com` 及其子域在窗口内打开，其余链接交给系统默认浏览器
 - **第三方登录**：Apple、Google、Microsoft、GitHub、微信、微博、QQ 的登录页在程序内部弹窗完成，与主窗口共享同一份 Cookie
-- **缺依赖自动安装**：轻量版缺 .NET 11 桌面运行时或 WebView2、自带 NET 版缺 WebView2 时，先弹确认写明要下载什么、多大、需要管理员权限，用户再点一次确认后才由内置多线程下载器（进度、超时重试、SHA512 与数字签名校验）下载微软官方安装包并静默安装；装完仍缺或失败会提示重试或给出手动下载地址
-- **首次启动声明**：第一次运行先显示《免责声明与法律条款》，同意后才创建 `data`；拒绝则程序不运行、不写任何文件、不下载任何内容，下次仍会提示
+- **缺依赖自动安装**：轻量版缺 .NET 11 桌面运行时或 WebView2、自带 NET 版缺 WebView2 时，先弹确认写明要下载什么、多大、需要管理员权限，用户再点一次确认后才由内置多线程下载器（进度、超时重试、SHA512 与数字签名（含证书吊销状态）校验）下载微软官方安装包并静默安装；装完仍缺或失败会提示重试或给出手动下载地址
+- **首次启动声明**：第一次运行先显示《免责声明与法律条款》，同意后才创建 `data`；拒绝则程序不运行、不写任何文件、不下载任何内容，下次仍会提示；同意记录写入 `data\agreement_accepted`（含条款文本的 SHA-256 哈希），条款文本更新后会重新显示并要求再次确认
 - **断网兜底**：加载失败时显示提示与「重试」按钮，不白屏
 - **窗口最大化**：启动即最大化
 
@@ -18,10 +19,10 @@
 
 | 版本 | 自带 .NET | 自带 WebView2 | 发布形式 | 解压后 | 适用 |
 |---|---|---|---|---|---|
-| 轻量版 | 否 | 否 | 单文件 exe，约 2.1 MB（原生引导 + 内嵌托管本体） | — | 缺 .NET 或 WebView2 时自动下载安装 |
+| 轻量版 | 否 | 否 | 单文件 exe，约 2.5 MB（原生引导 + 内嵌托管本体） | — | 缺 .NET 或 WebView2 时自动下载安装 |
 | 自带 NET | 是 | 否 | 单文件 exe，56 MB | — | 系统缺 .NET；缺 WebView2 时自动下载安装 |
 | 自带 WebView2 | 否 | 是 | 自解压 exe，约 401 MB（原生前置引导 + 追加托管引导） | 815 MB | 自带 WebView2 运行时；系统缺 .NET 时自动下载安装 |
-| 全自带 | 是 | 是 | 自解压 exe，约 497 MB | 867 MB | 两个依赖都没有 |
+| 全自带 | 是 | 是 | 自解压 exe，约 506 MB | 867 MB | 两个依赖都没有 |
 
 自带 WebView2 的两个版本是自解压安装程序：双击后先显示《免责声明与法律条款》，同意后再弹一次「确认安装」写明安装路径与解压后占用空间，确认后才出现「正在安装 WhaleShell…」进度条，把本体与 `WebView2Runtime\` 安装到 `%LOCALAPPDATA%\WhaleShell\`（同时生成 `data\` 保存登录状态），完成后自动启动本体；条款或安装确认任一步拒绝、取消即退出，不写任何文件。安装完成后在桌面创建指向 `%LOCALAPPDATA%\WhaleShell\WhaleShell.exe` 的 `WhaleShell.lnk` 快捷方式，安装用的 exe 自动删除（重新下载安装包再双击且已安装同版本时先弹「已安装」对话框：选「覆盖安装」重新解压安装（保留 `data`），选「直接启动」打开已安装的程序）。`WhaleShell.exe` 与 `WebView2Runtime\` 必须保持同目录，不要拆开或改名。
 
@@ -59,6 +60,14 @@ dotnet publish WhaleShell.csproj -c Release -r win-x64 --self-contained true \
   -p:EnableCompressionInSingleFile=true -o out
 ```
 
+运行单元测试：
+
+```bash
+dotnet test tests/WhaleShell.Tests/WhaleShell.Tests.csproj -c Release
+```
+
+PR 与 main 推送会运行 `.github/workflows/ci.yml`（构建、单元测试、CodeQL）。
+
 自带 WebView2 的版本在上面的输出旁边放入固定版运行时目录 `WebView2Runtime`（内含 `msedgewebview2.exe`）即可。
 
 `tools/stub/` 是原生引导（C++ Win32，静态 CRT）：轻量版用它缺 .NET 时自动安装并释放内嵌的托管本体；自带 WebView2 版用它作前置引导，缺 .NET 时自动安装，已安装则直接启动本体，否则释放追加在 exe 尾部的托管引导并运行。需要 MSVC 与 Windows SDK 编译。
@@ -71,7 +80,7 @@ dotnet publish WhaleShell.csproj -c Release -r win-x64 --self-contained true \
 pwsh ./tools/build.ps1 -Version 1.0.0 -Runtime "C:\path\to\WebView2Runtime"
 ```
 
-`-Runtime` 接受运行时目录（含 `msedgewebview2.exe`）、它的上级目录，或打包好的 zip；省略时从 `-RuntimeUrl` 或环境变量 `WEBVIEW2_RUNTIME_URL` 下载。脚本会用 MSVC 编译 `tools/stub/` 生成轻量版原生引导、编译 `tools/uninstaller/` 生成卸载器（需要带 C++ 工具链的 Visual Studio 与 Windows SDK），卸载器会被嵌入 WhaleShell 本体并在首次运行时释放。产物落在 `artifacts/`，并打印 SHA-256。
+`-Runtime` 接受运行时目录（含 `msedgewebview2.exe`）、它的上级目录，或打包好的 zip；省略时从 `-RuntimeUrl` 或环境变量 `WEBVIEW2_RUNTIME_URL` 下载。脚本会用 MSVC 编译 `tools/stub/` 生成轻量版原生引导、编译 `tools/uninstaller/` 生成卸载器（需要带 C++ 工具链的 Visual Studio 与 Windows SDK），卸载器会被嵌入 WhaleShell 本体并在首次运行时释放。产物落在 `artifacts/`，并打印 SHA-256。未配置 `SIGNPATH_API_TOKEN` 时构建产物未签名，Windows 可能提示“未知发布者”，SmartScreen 可能拦截。
 
 `tools/bootstrap/` 是自解压引导程序源码，本地与 CI 共用。
 
@@ -93,13 +102,17 @@ Artifact Configuration 的参考模板在 `signpath/artifact-configuration.xml`�
 
 `data` 内含登录会话凭据，请勿分享或上传；共用设备用完请删除该文件夹并退出账号。删除 `data` 等于清除登录状态，下次启动会重新显示声明。
 
+## 故障排查
+
+运行日志位于 `%LOCALAPPDATA%\WhaleShell\logs\app.log`，超过 512 KB 自动轮换为 `app.old.log`。日志记录启动、导航失败、WebView2 进程异常与未处理异常，便于反馈问题；日志不含登录凭据。
+
 ## 声明
 
 本项目是第三方网页窗口容器，与目标网页服务提供方无任何关联，不隶属于其官方。程序不修改、不注入、不拦截网页内容，不收集、不上传任何用户数据。请遵守目标网站的服务条款，不得批量账号共享、自动化抓取、逆向或绕过安全验证。
 
 本程序为个人学习与兴趣作品，非商业用途，与任何同名公司、商标或项目无关，不主张商标权。
 
-自带 WebView2 运行时的版权归 Microsoft 所有，按其再分发许可使用。
+自带 WebView2 / 全自带版本再分发了 Microsoft Edge WebView2 Runtime（版权归 Microsoft，按其许可条款使用与再分发）；自带 NET / 全自带版本包含 .NET Runtime（MIT）。详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 本软件在未来可能会小幅度更新。
 

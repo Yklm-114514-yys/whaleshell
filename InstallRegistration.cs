@@ -22,7 +22,7 @@ internal static class InstallRegistration
 
             string uninstallString = "\"" + uninstaller + "\" --mode=install";
 
-            var ver = typeof(InstallRegistration).Assembly.GetName().Version ?? new Version(1, 1, 0);
+            var ver = AppInfo.Version;
             string version = ver.Major + "." + ver.Minor + "." + ver.Build;
 
             using var key = Registry.CurrentUser.CreateSubKey(UninstallKeyPath);

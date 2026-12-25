@@ -1,0 +1,43 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+      - name: 构建主程序
+        run: dotnet build WhaleShell.csproj -c Release
+      - name: 运行单元测试
+        run: dotnet test tests/WhaleShell.Tests/WhaleShell.Tests.csproj -c Release
+
+  codeql:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+      - name: 初始化 CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: csharp
+          build-mode: manual
+      - name: 构建用于分析
+        run: dotnet build WhaleShell.csproj -c Release
+      - name: 分析
+        uses: github/codeql-action/analyze@v3

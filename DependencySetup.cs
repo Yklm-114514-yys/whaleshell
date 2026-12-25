@@ -46,23 +46,31 @@ internal static class FileVerifier
     [DllImport("wintrust.dll", ExactSpelling = true)]
     private static extern int WinVerifyTrust(IntPtr hwnd, ref Guid pgActionID, ref WinTrustData pWVTData);
 
-    public static bool IsMicrosoftSigned(string path)
+    public static bool IsMicrosoftSigned(string path, out string reason)
     {
         try
         {
 #pragma warning disable SYSLIB0057
             var cert = X509Certificate.CreateFromSignedFile(path);
 #pragma warning restore SYSLIB0057
-            if (!cert.Subject.Contains("Microsoft Corporation", StringComparison.OrdinalIgnoreCase)) return false;
+            if (!cert.Subject.Contains("Microsoft Corporation", StringComparison.OrdinalIgnoreCase))
+            {
+                reason = "数字签名不是 Microsoft Corporation";
+                return false;
+            }
         }
         catch (Exception)
         {
+            reason = "数字签名不是 Microsoft Corporation";
             return false;
         }
-        return TrustVerified(path);
+
+        int result = TrustVerified(path);
+        reason = result == 0 ? "" : DescribeTrustError(result);
+        return result == 0;
     }
 
-    private static bool TrustVerified(string path)
+    private static int TrustVerified(string path)
     {
         var action = new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
         IntPtr pathPtr = Marshal.StringToHGlobalUni(path);
@@ -76,7 +84,7 @@ internal static class FileVerifier
             {
                 cbStruct = Marshal.SizeOf<WinTrustData>(),
                 dwUIChoice = 2,          // WTD_UI_NONE
-                fdwRevocationChecks = 0, // WTD_REVOKE_NONE
+                fdwRevocationChecks = 1, // WTD_REVOKE_WHOLECHAIN
                 dwUnionChoice = 1,       // WTD_CHOICE_FILE
                 pFile = fileInfoPtr,
                 dwStateAction = 1        // WTD_STATEACTION_VERIFY
@@ -84,7 +92,7 @@ internal static class FileVerifier
             int result = WinVerifyTrust(IntPtr.Zero, ref action, ref data);
             data.dwStateAction = 2;      // WTD_STATEACTION_CLOSE
             WinVerifyTrust(IntPtr.Zero, ref action, ref data);
-            return result == 0;
+            return result;
         }
         finally
         {
@@ -92,6 +100,22 @@ internal static class FileVerifier
             Marshal.FreeHGlobal(pathPtr);
         }
     }
+
+    private static string DescribeTrustError(int result) => (uint)result switch
+    {
+        0x800B0100 => "数字签名缺少有效签名",
+        0x800B0101 => "数字签名证书已过期",
+        0x800B0004 => "数字签名主体不受信任",
+        0x800B0109 => "数字签名证书根不受信任",
+        0x800B010A => "数字签名证书链无效",
+        0x800B010C => "数字签名证书已吊销",
+        0x800B010D => "数字签名证书来自测试根",
+        0x800B010E or 0x80092012 or 0x80092013 =>
+            "无法校验证书吊销状态（可能因无法连接证书吊销服务器，请检查网络后重试）",
+        0x800B0111 => "数字签名证书被明确拒绝",
+        0x80096010 => "数字签名内容已损坏",
+        _ => "数字签名无效或不受信任（错误码 0x" + ((uint)result).ToString("X8") + "）"
+    };
 }
 
 internal static class Downloader
@@ -120,7 +144,7 @@ internal static class Downloader
                 MaxConnectionsPerServer = SegmentCount + 2
             };
             using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "WhaleShell/1.1");
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", AppInfo.UserAgent);
 
             var probe = await ProbeAsync(client, url, ct).ConfigureAwait(false);
             stats.Total = probe.Total;
@@ -167,8 +191,11 @@ internal static class Downloader
             if (!actual.Equals(expectedSha512, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("安装包 SHA512 校验失败。");
         }
-        if (requireMicrosoftSignature && !FileVerifier.IsMicrosoftSigned(path))
-            throw new InvalidDataException("安装包数字签名校验失败。");
+        if (requireMicrosoftSignature && !FileVerifier.IsMicrosoftSigned(path, out string reason))
+        {
+            DiagnosticLog.Write("安装包数字签名校验失败：" + reason);
+            throw new InvalidDataException("安装包数字签名校验失败：" + reason);
+        }
     }
 
     private static async Task<ProbeResult> ProbeAsync(HttpClient client, string url, CancellationToken ct)
