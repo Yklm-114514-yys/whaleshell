@@ -1,5 +1,13 @@
 #define WIN32_LEAN_AND_MEAN
 #include "core.h"
+#if defined(__has_include)
+#  if __has_include("version.h")
+#    include "version.h"
+#  endif
+#endif
+#ifndef APP_VERSION
+#define APP_VERSION L"0.0.0"
+#endif
 
 #include <winhttp.h>
 #include <wintrust.h>
@@ -23,7 +31,7 @@
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "user32.lib")
 
-static const wchar_t* kUserAgent = L"WhaleShell/1.1";
+static const std::wstring kUserAgent = std::wstring(L"WhaleShell/") + APP_VERSION;
 static const wchar_t* kMetadataUrls[] = {
     L"https://builds.dotnet.microsoft.com/dotnet/release-metadata/11.0/releases.json",
     L"https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/11.0/releases.json"
@@ -74,10 +82,10 @@ static std::wstring Utf8ToWide(const std::string& text) {
 }
 
 static HINTERNET OpenWebSession() {
-    HINTERNET h = WinHttpOpen(kUserAgent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    HINTERNET h = WinHttpOpen(kUserAgent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!h)
-        h = WinHttpOpen(kUserAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        h = WinHttpOpen(kUserAgent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (h) WinHttpSetTimeouts(h, 10000, 15000, 15000, 20000);
     return h;
@@ -604,7 +612,7 @@ bool VerifyAuthenticode(const std::wstring& path, std::wstring& error) {
     WINTRUST_DATA data{};
     data.cbStruct = sizeof(data);
     data.dwUIChoice = WTD_UI_NONE;
-    data.fdwRevocationChecks = WTD_REVOKE_NONE;
+    data.fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;
     data.dwUnionChoice = WTD_CHOICE_FILE;
     data.pFile = &fileInfo;
     data.dwStateAction = WTD_STATEACTION_VERIFY;
@@ -613,7 +621,22 @@ bool VerifyAuthenticode(const std::wstring& path, std::wstring& error) {
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     WinVerifyTrust(nullptr, &action, &data);
     if (result != 0) {
-        error = L"数字签名无效或不受信任";
+        switch ((HRESULT)result) {
+        case TRUST_E_NOSIGNATURE: error = L"数字签名缺少有效签名"; break;
+        case CERT_E_EXPIRED: error = L"数字签名证书已过期"; break;
+        case TRUST_E_SUBJECT_NOT_TRUSTED: error = L"数字签名主体不受信任"; break;
+        case CERT_E_UNTRUSTEDROOT: error = L"数字签名证书根不受信任"; break;
+        case CERT_E_CHAINING: error = L"数字签名证书链无效"; break;
+        case CERT_E_REVOKED: error = L"数字签名证书已吊销"; break;
+        case CERT_E_UNTRUSTEDTESTROOT: error = L"数字签名证书来自测试根"; break;
+        case CERT_E_REVOCATION_FAILURE:
+        case CRYPT_E_NO_REVOCATION_CHECK:
+        case CRYPT_E_REVOCATION_OFFLINE:
+            error = L"无法校验证书吊销状态（可能因无法连接证书吊销服务器，请检查网络后重试）"; break;
+        case TRUST_E_EXPLICIT_DISTRUST: error = L"数字签名证书被明确拒绝"; break;
+        case TRUST_E_BAD_DIGEST: error = L"数字签名内容已损坏"; break;
+        default: error = FormatWinError(L"数字签名无效或不受信任", (DWORD)result); break;
+        }
         return false;
     }
 

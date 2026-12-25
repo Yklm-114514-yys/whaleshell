@@ -13,7 +13,6 @@
     <AssemblyTitle>WhaleShell</AssemblyTitle>
     <Company>WhaleShell</Company>
     <Description>WhaleShell 引导程序</Description>
-    <Version>1.1.0</Version>
     <Copyright>© 2026 WhaleShell</Copyright>
     <DebugType>none</DebugType>
   </PropertyGroup>

@@ -14,7 +14,6 @@
     <AssemblyTitle>WhaleShell</AssemblyTitle>
     <Company>WhaleShell</Company>
     <Description>WhaleShell - 单窗口网页容器</Description>
-    <Version>1.1.0</Version>
     <Copyright>© 2026 WhaleShell</Copyright>
     <DebugType>none</DebugType>
   </PropertyGroup>
@@ -23,6 +22,13 @@
     <Compile Remove="tools\**" />
     <EmbeddedResource Remove="tools\**" />
     <None Remove="tools\**" />
+    <Compile Remove="tests\**" />
+    <EmbeddedResource Remove="tests\**" />
+    <None Remove="tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="WhaleShell.Tests" />
   </ItemGroup>
 
   <ItemGroup>
