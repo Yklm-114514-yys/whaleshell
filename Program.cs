@@ -21,6 +21,26 @@ internal static class Program
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowTextLength(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint cmd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
     [STAThread]
     private static void Main()
     {
@@ -120,14 +140,17 @@ internal static class Program
             {
                 try
                 {
-                    if (process.Id == Environment.ProcessId || process.MainWindowHandle == IntPtr.Zero) continue;
+                    if (process.Id == Environment.ProcessId) continue;
                     string? processPath = null;
                     try { processPath = process.MainModule?.FileName; } catch (Exception) { }
                     if (currentPath == null || processPath == null ||
                         !string.Equals(Path.GetFullPath(processPath), currentPath, StringComparison.OrdinalIgnoreCase)) continue;
 
-                    ShowWindowAsync(process.MainWindowHandle, 9); // SW_RESTORE
-                    SetForegroundWindow(process.MainWindowHandle);
+                    IntPtr hwnd = FindMainWindow(process.Id);
+                    if (hwnd == IntPtr.Zero) continue;
+
+                    ShowWindowAsync(hwnd, 9); // SW_RESTORE
+                    SetForegroundWindow(hwnd);
                     return;
                 }
                 finally
@@ -137,6 +160,21 @@ internal static class Program
             }
             if (attempt < 9) Thread.Sleep(300);
         }
+    }
+
+    // Process.MainWindowHandle 可能命中同进程里的无标题浮层窗口，这里按「可见、无宿主、有标题」挑真正的主窗口
+    private static IntPtr FindMainWindow(int processId)
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((hWnd, _) =>
+        {
+            GetWindowThreadProcessId(hWnd, out uint pid);
+            if (pid != (uint)processId) return true;
+            if (!IsWindowVisible(hWnd) || GetWindow(hWnd, 4) != IntPtr.Zero || GetWindowTextLength(hWnd) == 0) return true;
+            found = hWnd;
+            return false;
+        }, IntPtr.Zero);
+        return found;
     }
 
     internal static void ReleaseSingleInstance()
@@ -272,7 +310,10 @@ internal static class AppPaths
     {
         try
         {
-            using var stream = typeof(Program).Assembly.GetManifestResourceStream("terms.txt");
+            var asm = typeof(Program).Assembly;
+            var name = asm.GetManifestResourceNames().FirstOrDefault(n => n.EndsWith("terms.txt", StringComparison.OrdinalIgnoreCase));
+            if (name == null) return "";
+            using var stream = asm.GetManifestResourceStream(name);
             if (stream == null) return "";
             using var ms = new MemoryStream();
             stream.CopyTo(ms);

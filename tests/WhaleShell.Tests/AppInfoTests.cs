@@ -24,4 +24,10 @@ public sealed class AppInfoTests
         Assert.NotEqual(new Version(0, 0, 0), AppInfo.Version);
         Assert.Equal("1.1.1", AppInfo.ShortVersion);
     }
+
+    [Fact]
+    public void CurrentTermsHash_FindsEmbeddedTerms()
+    {
+        Assert.Matches("^[0-9a-f]{64}$", AppPaths.CurrentTermsHash());
+    }
 }
