@@ -19,10 +19,10 @@ public sealed class AppInfoTests
     }
 
     [Fact]
-    public void Version_IsRelease111()
+    public void Version_IsRelease112()
     {
         Assert.NotEqual(new Version(0, 0, 0), AppInfo.Version);
-        Assert.Equal("1.1.1", AppInfo.ShortVersion);
+        Assert.Equal("1.1.2", AppInfo.ShortVersion);
     }
 
     [Fact]

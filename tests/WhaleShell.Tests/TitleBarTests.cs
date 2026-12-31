@@ -30,7 +30,7 @@ public sealed class TitleBarTests
         var samples = RunSta(() =>
         {
             // 置顶保证窗口不被遮挡：PrintWindow 对被遮挡的窗口会读到遮挡物的内容；放在屏幕右下角少挡正在使用的东西
-            var area = Screen.PrimaryScreen.WorkingArea;
+            var area = Screen.PrimaryScreen!.WorkingArea;
             using var form = new Form { Text = "WhaleShell", Width = 520, Height = 160, StartPosition = FormStartPosition.Manual, Location = new Point(area.Right - 540, area.Bottom - 180), TopMost = true };
             using var other = new Form { Text = "focus", Width = 300, Height = 120, StartPosition = FormStartPosition.Manual, Location = new Point(area.Right - 860, area.Bottom - 180) };
             MainForm.ApplyTitleBarColor(form.Handle);
