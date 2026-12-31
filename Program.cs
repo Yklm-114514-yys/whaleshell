@@ -509,11 +509,18 @@ internal sealed class MainForm : Form
     private const int WM_SETICON = 0x0080;
     private const int ICON_SMALL = 0;
     private const int ICON_BIG = 1;
+    private const int DWMWA_CAPTION_COLOR = 35;
+    private const int DWMWA_TEXT_COLOR = 36;
+    internal const int TitleBarColor = 0x00FFFFFF;
+    internal const int TitleBarTextColor = 0x000000;
 
     private enum ErrorAction { Reload, Restart, RetryInit }
 
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
 
     private readonly WebView2 webView = new() { Dock = DockStyle.Fill };
     private readonly Icon appIcon = AppIcon.Load();
@@ -569,6 +576,7 @@ internal sealed class MainForm : Form
     {
         base.OnHandleCreated(e);
         ApplyIcon();
+        ApplyTitleBarColor(Handle);
     }
 
     private void ApplyIcon()
@@ -583,6 +591,15 @@ internal sealed class MainForm : Form
         {
             applyingIcon = false;
         }
+    }
+
+    // 标题栏固定纯白、标题文字纯黑，不随系统强调色、深浅色主题和窗口激活状态变化；Win10 及更早系统不支持这两个属性，调用无效即可
+    internal static void ApplyTitleBarColor(IntPtr handle)
+    {
+        int color = TitleBarColor;
+        int textColor = TitleBarTextColor;
+        DwmSetWindowAttribute(handle, DWMWA_CAPTION_COLOR, ref color, sizeof(int));
+        DwmSetWindowAttribute(handle, DWMWA_TEXT_COLOR, ref textColor, sizeof(int));
     }
 
     private void ShowError(string message, ErrorAction action)
