@@ -34,8 +34,7 @@ jobs:
         uses: github/codeql-action/init@v3
         with:
           languages: rust
-          build-mode: manual
-      - name: 构建用于分析
-        run: cargo build --release
+          # Rust 提取器不支持 manual，none 表示由 CodeQL 自己驱动 cargo 分析源码
+          build-mode: none
       - name: 分析
         uses: github/codeql-action/analyze@v3
