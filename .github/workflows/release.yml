@@ -1,6 +1,7 @@
 name: release
 
 # 推送 v* 标签时构建、签名（已配置时）、发布；手动触发只构建不发布。
+# 标签名以 -test 结尾（如 v1.2.0-test）的作为预发布（测试版），产物仍按去掉后缀的版本号命名。
 on:
   push:
     tags: ["v*"]
@@ -20,8 +21,6 @@ env:
 
 jobs:
   build:
-    # 测试版预发布（v*-test）由本地构建后手动上传，不触发 CI 构建与覆盖
-    if: ${{ !endsWith(github.ref_name, '-test') }}
     runs-on: windows-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
@@ -29,9 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "11.0.x"
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
 
       - name: 计算版本号
         id: ver
@@ -39,9 +38,11 @@ jobs:
         run: |
           $v = "${{ github.event.inputs.version }}"
           if (-not $v) { $v = "${{ github.ref_name }}".TrimStart("v") }
+          # 测试版标签带 -test 后缀，产物文件名与 exe 内嵌版本只用纯版本号
+          $v = ($v -split "-")[0]
           "version=$v" >> $env:GITHUB_OUTPUT
 
-      - name: 构建四个产物
+      - name: 构建两个产物
         shell: pwsh
         run: ./tools/build.ps1 -Version "${{ steps.ver.outputs.version }}" -OutDir artifacts
 
@@ -114,8 +115,16 @@ jobs:
       - name: 创建或更新 Release
         shell: bash
         run: |
+          # 测试版标签作为预发布
+          if [[ "$TAG" == *-test ]]; then
+            title="WhaleShell $VERSION 测试版（鲸壳）"
+            prerelease="--prerelease"
+          else
+            title="WhaleShell $VERSION（鲸壳）"
+            prerelease=""
+          fi
           gh release view "$TAG" >/dev/null 2>&1 \
-            || gh release create "$TAG" --title "WhaleShell $VERSION（鲸壳）" --generate-notes
+            || gh release create "$TAG" --title "$title" $prerelease --generate-notes
           # 已有同名附件则保留（例如本地手动上传的构建），只补传缺失的文件；不加 --clobber
           gh release view "$TAG" --json assets -q '.assets[].name' > existing-assets.txt
           for f in dist/*.exe; do

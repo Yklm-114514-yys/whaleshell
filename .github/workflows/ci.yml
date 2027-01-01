@@ -13,13 +13,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "11.0.x"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: 构建主程序
-        run: dotnet build WhaleShell.csproj -c Release
-      - name: 运行单元测试
-        run: dotnet test tests/WhaleShell.Tests/WhaleShell.Tests.csproj -c Release
+        run: cargo build --release
+      - name: 运行测试
+        run: cargo test --release
 
   codeql:
     runs-on: windows-latest
@@ -29,15 +28,13 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "11.0.x"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: 初始化 CodeQL
         uses: github/codeql-action/init@v3
         with:
-          languages: csharp
-          build-mode: manual
-      - name: 构建用于分析
-        run: dotnet build WhaleShell.csproj -c Release
+          languages: rust
+          # Rust 提取器不支持 manual，none 表示由 CodeQL 自己驱动 cargo 分析源码
+          build-mode: none
       - name: 分析
         uses: github/codeql-action/analyze@v3
